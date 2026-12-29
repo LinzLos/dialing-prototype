@@ -341,6 +341,44 @@ function DialingPage() {
   const nextNum       = useRef(3)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // A blur caused by a click runs before the click lands. Removing an error at
+  // that moment shifts the page and the click misses its button, so a rejected
+  // draft is restored only once the mouse or finger is released.
+  const controlsRef = useRef(controls)
+  const pressed     = useRef(false)
+  const onRelease   = useRef<(() => void)[]>([])
+  const tolBefore   = useRef(10)   // tolerance when its field was focused
+
+  useEffect(() => { controlsRef.current = controls }, [controls])
+
+  useEffect(() => {
+    const down = () => { pressed.current = true }
+    const up = () => {
+      pressed.current = false
+      const queued = onRelease.current
+      onRelease.current = []
+      if (queued.length) setTimeout(() => queued.forEach(fn => fn()), 0)
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+    }
+  }, [])
+
+  function afterRelease(fn: () => void) {
+    if (pressed.current) onRelease.current.push(fn)
+    else fn()
+  }
+
+  /** Puts a rejected draft back to the applied value, unless something else has rewritten it since. */
+  function restoreDraft(set: React.Dispatch<React.SetStateAction<string>>, rejected: string, applied: (c: ControlState) => number) {
+    afterRelease(() => set(d => (d === rejected ? String(applied(controlsRef.current)) : d)))
+  }
+
   // Countdown ticker
   useEffect(() => {
     if (!stopApplied || resumeSecondsLeft === null || resumeSecondsLeft <= 0) return
@@ -586,7 +624,7 @@ function DialingPage() {
               onChange={e => setCapDraft(e.target.value)}
               onBlur={() => {
                 const val = capVal
-                if (isNaN(val)) { setCapDraft(String(controls.capacitySafety)); return }
+                if (isNaN(val)) { restoreDraft(setCapDraft, capDraft, c => c.capacitySafety); return }
                 if (val !== controls.capacitySafety)
                   applyPatch({ capacitySafety: val }, `Protect against overdialing: ${controls.capacitySafety} → ${val}`)
               }}
@@ -656,7 +694,7 @@ function DialingPage() {
                   onChange={e => setTtlDraft(e.target.value)}
                   onBlur={() => {
                     const val = ttlVal
-                    if (isNaN(val)) { setTtlDraft(String(controls.priorityTtl)); return }
+                    if (isNaN(val)) { restoreDraft(setTtlDraft, ttlDraft, c => c.priorityTtl); return }
                     if (val !== controls.priorityTtl)
                       applyPatch({ priorityTtl: val }, `Segment TTL: ${controls.priorityTtl} → ${val} min`)
                   }}
@@ -692,8 +730,7 @@ function DialingPage() {
                 onChange={e => { setFcrWarnDraft(e.target.value); setHasInteracted(true) }}
                 onBlur={() => {
                   const val = fcrWarnVal
-                  if (isNaN(val)) { setFcrWarnDraft(String(controls.fcrWarnThreshold)); return }
-                  if (warnAbovePause) { setFcrWarnDraft(String(controls.fcrWarnThreshold)); return }
+                  if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrWarnDraft, fcrWarnDraft, c => c.fcrWarnThreshold); return }
                   if (val !== controls.fcrWarnThreshold)
                     applyPatch({ fcrWarnThreshold: val }, `Warn threshold: ${controls.fcrWarnThreshold}% → ${val}%`)
                 }}
@@ -722,8 +759,7 @@ function DialingPage() {
                 onChange={e => { setFcrPauseDraft(e.target.value); setHasInteracted(true) }}
                 onBlur={() => {
                   const val = fcrPauseVal
-                  if (isNaN(val)) { setFcrPauseDraft(String(controls.fcrPauseThreshold)); return }
-                  if (warnAbovePause) { setFcrPauseDraft(String(controls.fcrPauseThreshold)); return }
+                  if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrPauseDraft, fcrPauseDraft, c => c.fcrPauseThreshold); return }
                   if (val !== controls.fcrPauseThreshold)
                     applyPatch({ fcrPauseThreshold: val }, `Pause threshold: ${controls.fcrPauseThreshold}% → ${val}%`)
                 }}
@@ -804,12 +840,19 @@ function DialingPage() {
                 <input
                   id="tol-input" type="number" min={0} max={50}
                   className="input input-sm" value={tolDraft} aria-invalid={isNaN(tolVal)}
+                  onFocus={() => { tolBefore.current = tolerance }}
                   onChange={e => {
                     setTolDraft(e.target.value)
                     const val = parseInRange(e.target.value, 0, 50)
-                    if (!isNaN(val)) setTolerance(val)
+                    // A valid value applies as it is typed; anything else falls back to the value before the edit.
+                    setTolerance(isNaN(val) ? tolBefore.current : val)
                   }}
-                  onBlur={() => setTolDraft(String(tolerance))}
+                  onBlur={() => {
+                    if (isNaN(tolVal)) {
+                      const rejected = tolDraft
+                      afterRelease(() => setTolDraft(d => (d === rejected ? String(tolBefore.current) : d)))
+                    } else setTolDraft(String(tolVal))
+                  }}
                 />
                 {isNaN(tolVal) && (
                   <p className="fcr-validation fcr-validation--danger">
