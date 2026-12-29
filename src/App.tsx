@@ -183,10 +183,12 @@ function calcProjected(controls: ControlState, tolerance: number, baseFcr: numbe
   return { fcrProj, dialsProj, dialsFloor, fcrOk, throughputOk, overall: fcrOk && throughputOk }
 }
 
-/** Parses a lever's draft text. NaN unless it is a number within [min, max]. */
+/** Parses a lever's draft text. NaN unless it is plain digits (no sign, no exponent) within [min, max]. */
 function parseInRange(draft: string, min: number, max: number, whole = true): number {
-  const val = draft.trim() === '' ? NaN : Number(draft)
-  return val >= min && val <= max && (!whole || Number.isInteger(val)) ? val : NaN
+  const text = draft.trim()
+  if (!(whole ? /^\d+$/ : /^\d+(\.\d+)?$/).test(text)) return NaN
+  const val = Number(text)
+  return val >= min && val <= max ? val : NaN
 }
 
 function formatCountdown(s: number | null): string {
@@ -307,6 +309,7 @@ function DialingPage() {
 
   // Outcome tracker config
   const [tolerance,         setTolerance]         = useState(10)
+  const [tolDraft,          setTolDraft]          = useState('10')
   const [evalWindow,        setEvalWindow]         = useState('2')
   const [hasSimulatedEval,  setHasSimulatedEval]  = useState(false)
   const [realizedFloor,     setRealizedFloor]      = useState(0)
@@ -425,6 +428,7 @@ function DialingPage() {
   const ttlVal            = parseInRange(ttlDraft, 1, 1440)
   const fcrWarnVal        = parseInRange(fcrWarnDraft, 0, 100, false)
   const fcrPauseVal       = parseInRange(fcrPauseDraft, 0, 100, false)
+  const tolVal            = parseInRange(tolDraft, 0, 50)
   const warnBelowCurrent  = !isNaN(fcrWarnVal)  && fcrWarnVal  <= liveFcrReading
   const pauseBelowCurrent = !isNaN(fcrPauseVal) && fcrPauseVal <= liveFcrReading
   const warnAbovePause    = !isNaN(fcrWarnVal) && !isNaN(fcrPauseVal) && fcrWarnVal >= fcrPauseVal
@@ -799,9 +803,19 @@ function DialingPage() {
                 <label className="field-label" htmlFor="tol-input">Dials can fall up to this % below baseline before flagging</label>
                 <input
                   id="tol-input" type="number" min={0} max={50}
-                  className="input input-sm" value={tolerance}
-                  onChange={e => setTolerance(Math.min(50, Math.max(0, parseInt(e.target.value) || 0)))}
+                  className="input input-sm" value={tolDraft} aria-invalid={isNaN(tolVal)}
+                  onChange={e => {
+                    setTolDraft(e.target.value)
+                    const val = parseInRange(e.target.value, 0, 50)
+                    if (!isNaN(val)) setTolerance(val)
+                  }}
+                  onBlur={() => setTolDraft(String(tolerance))}
                 />
+                {isNaN(tolVal) && (
+                  <p className="fcr-validation fcr-validation--danger">
+                    Enter a whole number from 0 to 50.
+                  </p>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                 <label className="field-label" htmlFor="eval-window">Evaluation window</label>
