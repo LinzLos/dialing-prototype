@@ -1300,6 +1300,12 @@
     padding: 0 var(--space-16) var(--space-10);
   }
 
+  /* Let the limits drop under the rate instead of squeezing the label. */
+  .status-stat {
+    flex-wrap: wrap;
+    row-gap: var(--space-4);
+  }
+
   .status-bar-rule {
     display: none;
   }
