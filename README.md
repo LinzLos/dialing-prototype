@@ -6,9 +6,11 @@ An interactive UX prototype of the **operator control panel for a predictive dia
 
 It's a working front-end, not a mockup: the levers move, the projections recompute live, every change lands in an audit log you can roll back, and a simulated "live" system drifts underneath you so the readings feel real.
 
-> **On the terminology:** this prototype uses generalized language. Internal system names, proprietary metrics, and business-specific thresholds are abstracted to protect confidential information. The design decisions, constraints, and interactions are accurate representations of the real work.
+> **On the terminology:** this prototype uses generalized language. Internal system names have been changed, and all numbers are illustrative estimates, not real data. The design decisions, constraints, and interactions are accurate representations of the real work.
 
 ## What the screen does
+
+The number to watch is the **failed connection rate**: how often a client was ready to talk, but no banker was free to take the transfer (failed transfers ÷ transfers tried).
 
 A single operator surface, split into levers (left) and consequences (right):
 
