@@ -10,7 +10,7 @@ It's a working front-end, not a mockup: the levers move, the projections recompu
 
 ## What the screen does
 
-The number to watch is the **failed connection rate**: how often a client was ready to talk, but no banker was free to take the transfer (failed transfers ÷ transfers tried).
+The number to watch is **failed connections**: the share of transfers where a client was ready to talk, but no banker was free.
 
 A single operator surface, split into levers (left) and consequences (right):
 

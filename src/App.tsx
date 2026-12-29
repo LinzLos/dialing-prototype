@@ -235,7 +235,7 @@ function StatusBar({ stopActive, controls, liveFcr }: { stopActive: boolean; con
           <span className={`dot dot-${fcrStatus === 'ok' ? 'green' : fcrStatus === 'warn' ? 'amber' : 'red'}`} />
           {liveFcr}%
         </span>
-        <span className="status-stat-context">warn {controls.fcrWarnThreshold}% · pause {controls.fcrPauseThreshold}%</span>
+        <span className="status-stat-context">of transfers · warn {controls.fcrWarnThreshold}% · pause {controls.fcrPauseThreshold}%</span>
       </div>
 
       {!stopActive && (
@@ -566,7 +566,7 @@ function DialingPage() {
       {/* ── Status bar ───────────────────────────────────────────────────── */}
       <StatusBar stopActive={stopApplied} controls={controls} liveFcr={liveFcrReading} />
       <p className="helper status-bar-note">
-        A failed connection is a client who was ready to talk, but no banker was free to take the transfer. The rate is failed transfers out of all transfers tried.
+        A client was ready to talk, but no banker was free.
       </p>
 
       {/* ── Pause banner ─────────────────────────────────────────────────── */}
