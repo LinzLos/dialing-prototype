@@ -183,6 +183,14 @@ function calcProjected(controls: ControlState, tolerance: number, baseFcr: numbe
   return { fcrProj, dialsProj, dialsFloor, fcrOk, throughputOk, overall: fcrOk && throughputOk }
 }
 
+/** Parses a lever's draft text. NaN unless it is plain digits (no sign, no exponent) within [min, max]. */
+function parseInRange(draft: string, min: number, max: number, whole = true): number {
+  const text = draft.trim()
+  if (!(whole ? /^\d+$/ : /^\d+(\.\d+)?$/).test(text)) return NaN
+  const val = Number(text)
+  return val >= min && val <= max ? val : NaN
+}
+
 function formatCountdown(s: number | null): string {
   if (s === null || s <= 0) return '0:00'
   const mins = Math.floor(s / 60)
@@ -301,15 +309,18 @@ function DialingPage() {
 
   // Outcome tracker config
   const [tolerance,         setTolerance]         = useState(10)
+  const [tolDraft,          setTolDraft]          = useState('10')
   const [evalWindow,        setEvalWindow]         = useState('2')
   const [hasSimulatedEval,  setHasSimulatedEval]  = useState(false)
   const [realizedFloor,     setRealizedFloor]      = useState(0)
 
   // Live readings — drift slightly over time to simulate a running system
   const [liveOffset, setLiveOffset] = useState({ fcr: 0, dials: 0 })
+  const [now,        setNow]        = useState(() => Date.now())
 
   useEffect(() => {
     const tick = () => {
+      setNow(Date.now())
       setLiveOffset({
         fcr:   parseFloat(((Math.random() - 0.5) * 0.4).toFixed(1)),  // ±0.2%
         dials: Math.round((Math.random() - 0.5) * 8),                 // ±4/hr
@@ -329,6 +340,44 @@ function DialingPage() {
   const [projFlash,     setProjFlash]     = useState(false)
   const nextNum       = useRef(3)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // A blur caused by a click runs before the click lands. Removing an error at
+  // that moment shifts the page and the click misses its button, so a rejected
+  // draft is restored only once the mouse or finger is released.
+  const controlsRef = useRef(controls)
+  const pressed     = useRef(false)
+  const onRelease   = useRef<(() => void)[]>([])
+  const tolBefore   = useRef(10)   // tolerance when its field was focused
+
+  useEffect(() => { controlsRef.current = controls }, [controls])
+
+  useEffect(() => {
+    const down = () => { pressed.current = true }
+    const up = () => {
+      pressed.current = false
+      const queued = onRelease.current
+      onRelease.current = []
+      if (queued.length) setTimeout(() => queued.forEach(fn => fn()), 0)
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+    }
+  }, [])
+
+  function afterRelease(fn: () => void) {
+    if (pressed.current) onRelease.current.push(fn)
+    else fn()
+  }
+
+  /** Puts a rejected draft back to the applied value, unless something else has rewritten it since. */
+  function restoreDraft(set: React.Dispatch<React.SetStateAction<string>>, rejected: string, applied: (c: ControlState) => number) {
+    afterRelease(() => set(d => (d === rejected ? String(applied(controlsRef.current)) : d)))
+  }
 
   // Countdown ticker
   useEffect(() => {
@@ -413,8 +462,11 @@ function DialingPage() {
 
   // ── Derived ────────────────────────────────────────────────────────────────
 
-  const fcrWarnVal        = parseFloat(fcrWarnDraft)
-  const fcrPauseVal       = parseFloat(fcrPauseDraft)
+  const capVal            = parseInRange(capDraft, 0, 50)
+  const ttlVal            = parseInRange(ttlDraft, 1, 1440)
+  const fcrWarnVal        = parseInRange(fcrWarnDraft, 0, 100, false)
+  const fcrPauseVal       = parseInRange(fcrPauseDraft, 0, 100, false)
+  const tolVal            = parseInRange(tolDraft, 0, 50)
   const warnBelowCurrent  = !isNaN(fcrWarnVal)  && fcrWarnVal  <= liveFcrReading
   const pauseBelowCurrent = !isNaN(fcrPauseVal) && fcrPauseVal <= liveFcrReading
   const warnAbovePause    = !isNaN(fcrWarnVal) && !isNaN(fcrPauseVal) && fcrWarnVal >= fcrPauseVal
@@ -424,7 +476,7 @@ function DialingPage() {
   const segmentBaseFcr    = controls.priorityGroup === '' ? liveFcrReading : (SEGMENT_FCR[controls.priorityGroup] ?? liveFcrReading)
   const proj              = calcProjected({ ...controls, multiplier: multDraft, fcrWarnThreshold: liveFcrWarn, fcrPauseThreshold: liveFcrPause }, tolerance, segmentBaseFcr, liveDialsReading)
   const disabled          = stopApplied
-  const nextEvalFormatted = new Date(Date.now() + parseInt(evalWindow) * 60 * 60 * 1000)
+  const nextEvalFormatted = new Date(now + parseInt(evalWindow) * 60 * 60 * 1000)
     .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
   const fcrHealthy        = liveFcrReading < liveFcrPause
   const stopReasonDisplay =
@@ -513,6 +565,9 @@ function DialingPage() {
 
       {/* ── Status bar ───────────────────────────────────────────────────── */}
       <StatusBar stopActive={stopApplied} controls={controls} liveFcr={liveFcrReading} />
+      <p className="helper status-bar-note">
+        A failed connection is a client who was ready to talk, but no banker was free to take the transfer. The rate is failed transfers out of all transfers tried.
+      </p>
 
       {/* ── Pause banner ─────────────────────────────────────────────────── */}
       {stopApplied && (
@@ -565,15 +620,20 @@ function DialingPage() {
             <label className="section-heading" htmlFor="cap-input">Protect against overdialing</label>
             <input
               id="cap-input" type="number" min={0} max={50}
-              className="input input-sm" value={capDraft} disabled={disabled}
+              className="input input-sm" value={capDraft} disabled={disabled} aria-invalid={isNaN(capVal)}
               onChange={e => setCapDraft(e.target.value)}
               onBlur={() => {
-                const val = parseInt(capDraft)
-                if (isNaN(val)) { setCapDraft(String(controls.capacitySafety)); return }
+                const val = capVal
+                if (isNaN(val)) { restoreDraft(setCapDraft, capDraft, c => c.capacitySafety); return }
                 if (val !== controls.capacitySafety)
                   applyPatch({ capacitySafety: val }, `Protect against overdialing: ${controls.capacitySafety} → ${val}`)
               }}
             />
+            {isNaN(capVal) && (
+              <p className="fcr-validation fcr-validation--danger">
+                Enter a whole number from 0 to 50.
+              </p>
+            )}
             <p className="helper" style={{ marginTop: 'var(--space-8)' }}>
               Dial harder only when at least this many spare bankers are available.
             </p>
@@ -629,19 +689,25 @@ function DialingPage() {
               <div className="field-group">
                 <label className="field-label" htmlFor="priority-ttl">Priority window (minutes)</label>
                 <input
-                  id="priority-ttl" type="number" min={1}
-                  className="input input-sm" value={ttlDraft} disabled={disabled}
+                  id="priority-ttl" type="number" min={1} max={1440}
+                  className="input input-sm" value={ttlDraft} disabled={disabled} aria-invalid={isNaN(ttlVal)}
                   onChange={e => setTtlDraft(e.target.value)}
                   onBlur={() => {
-                    const val = parseInt(ttlDraft)
-                    if (isNaN(val)) { setTtlDraft(String(controls.priorityTtl)); return }
+                    const val = ttlVal
+                    if (isNaN(val)) { restoreDraft(setTtlDraft, ttlDraft, c => c.priorityTtl); return }
                     if (val !== controls.priorityTtl)
                       applyPatch({ priorityTtl: val }, `Segment TTL: ${controls.priorityTtl} → ${val} min`)
                   }}
                 />
-                <p className="helper" style={{ marginTop: 'var(--space-5)' }}>
-                  This group takes priority for {ttlDraft} minutes, then routing returns to normal.
-                </p>
+                {isNaN(ttlVal) ? (
+                  <p className="fcr-validation fcr-validation--danger">
+                    Enter a whole number from 1 to 1440.
+                  </p>
+                ) : (
+                  <p className="helper" style={{ marginTop: 'var(--space-5)' }}>
+                    This group takes priority for {ttlVal} minutes, then routing returns to normal.
+                  </p>
+                )}
               </div>
             )}
           </LockableCard>
@@ -660,16 +726,20 @@ function DialingPage() {
               <label className="field-label" htmlFor="fcr-warn">Warn threshold (%)</label>
               <input
                 id="fcr-warn" type="number" min={0} max={100} step={0.5}
-                className="input input-sm" value={fcrWarnDraft} disabled={disabled}
+                className="input input-sm" value={fcrWarnDraft} disabled={disabled} aria-invalid={isNaN(fcrWarnVal) || warnAbovePause}
                 onChange={e => { setFcrWarnDraft(e.target.value); setHasInteracted(true) }}
                 onBlur={() => {
-                  const val = parseFloat(fcrWarnDraft)
-                  if (isNaN(val)) { setFcrWarnDraft(String(controls.fcrWarnThreshold)); return }
-                  if (warnAbovePause) { setFcrWarnDraft(String(controls.fcrWarnThreshold)); return }
+                  const val = fcrWarnVal
+                  if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrWarnDraft, fcrWarnDraft, c => c.fcrWarnThreshold); return }
                   if (val !== controls.fcrWarnThreshold)
                     applyPatch({ fcrWarnThreshold: val }, `Warn threshold: ${controls.fcrWarnThreshold}% → ${val}%`)
                 }}
               />
+              {isNaN(fcrWarnVal) && (
+                <p className="fcr-validation fcr-validation--danger">
+                  Enter a number from 0 to 100.
+                </p>
+              )}
               {warnAbovePause && (
                 <p className="fcr-validation fcr-validation--danger">
                   Warn threshold must be below the pause threshold.
@@ -685,16 +755,20 @@ function DialingPage() {
               <label className="field-label" htmlFor="fcr-pause">Pause threshold (%)</label>
               <input
                 id="fcr-pause" type="number" min={0} max={100} step={0.5}
-                className="input input-sm" value={fcrPauseDraft} disabled={disabled}
+                className="input input-sm" value={fcrPauseDraft} disabled={disabled} aria-invalid={isNaN(fcrPauseVal) || warnAbovePause}
                 onChange={e => { setFcrPauseDraft(e.target.value); setHasInteracted(true) }}
                 onBlur={() => {
-                  const val = parseFloat(fcrPauseDraft)
-                  if (isNaN(val)) { setFcrPauseDraft(String(controls.fcrPauseThreshold)); return }
-                  if (warnAbovePause) { setFcrPauseDraft(String(controls.fcrPauseThreshold)); return }
+                  const val = fcrPauseVal
+                  if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrPauseDraft, fcrPauseDraft, c => c.fcrPauseThreshold); return }
                   if (val !== controls.fcrPauseThreshold)
                     applyPatch({ fcrPauseThreshold: val }, `Pause threshold: ${controls.fcrPauseThreshold}% → ${val}%`)
                 }}
               />
+              {isNaN(fcrPauseVal) && (
+                <p className="fcr-validation fcr-validation--danger">
+                  Enter a number from 0 to 100.
+                </p>
+              )}
               {!warnAbovePause && pauseBelowCurrent && (
                 <p className="fcr-validation fcr-validation--danger">
                   Current rate ({liveFcrReading}%) already meets this threshold — dialing will pause immediately.
@@ -765,9 +839,26 @@ function DialingPage() {
                 <label className="field-label" htmlFor="tol-input">Dials can fall up to this % below baseline before flagging</label>
                 <input
                   id="tol-input" type="number" min={0} max={50}
-                  className="input input-sm" value={tolerance}
-                  onChange={e => setTolerance(parseInt(e.target.value) || 0)}
+                  className="input input-sm" value={tolDraft} aria-invalid={isNaN(tolVal)}
+                  onFocus={() => { tolBefore.current = tolerance }}
+                  onChange={e => {
+                    setTolDraft(e.target.value)
+                    const val = parseInRange(e.target.value, 0, 50)
+                    // A valid value applies as it is typed; anything else falls back to the value before the edit.
+                    setTolerance(isNaN(val) ? tolBefore.current : val)
+                  }}
+                  onBlur={() => {
+                    if (isNaN(tolVal)) {
+                      const rejected = tolDraft
+                      afterRelease(() => setTolDraft(d => (d === rejected ? String(tolBefore.current) : d)))
+                    } else setTolDraft(String(tolVal))
+                  }}
                 />
+                {isNaN(tolVal) && (
+                  <p className="fcr-validation fcr-validation--danger">
+                    Enter a whole number from 0 to 50.
+                  </p>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                 <label className="field-label" htmlFor="eval-window">Evaluation window</label>
@@ -914,7 +1005,7 @@ function DialingPage() {
       </div>
 
       <footer className="app-footer">
-        This prototype uses generalized terminology. Internal system names, proprietary metrics, and business-specific thresholds have been abstracted to protect confidential information. Visuals were built using{' '}
+        This prototype uses generalized terminology. Internal system names have been changed, and all numbers are illustrative estimates, not real data. Visuals were built using{' '}
         <a href="https://linzlos.github.io/tiny-wire/" target="_blank" rel="noopener noreferrer">Tiny Wire</a>{' '}
         (<a href="https://github.com/LinzLos/tiny-wire" target="_blank" rel="noopener noreferrer">source</a>), a design system I created. The design decisions, constraints, and interactions shown are accurate representations of the work.
       </footer>

@@ -226,6 +226,11 @@
   flex-shrink: 0;
 }
 
+.status-bar-note {
+  margin-top: 0;
+  padding: 0 var(--space-20) var(--space-8);
+}
+
 .status-bar-rule {
   width: 1px;
   height: 16px;
@@ -1289,6 +1294,10 @@
     flex-wrap: wrap;
     row-gap: var(--space-8);
     padding: var(--space-10) var(--space-16);
+  }
+
+  .status-bar-note {
+    padding: 0 var(--space-16) var(--space-10);
   }
 
   .status-bar-rule {

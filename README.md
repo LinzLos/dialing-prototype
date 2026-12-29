@@ -4,18 +4,20 @@ An interactive UX prototype of the **operator control panel for a predictive dia
 
 ### ▶️ [Live demo → dialing.netlify.app](https://dialing.netlify.app/)
 
-It's a working front-end, not a mockup: the levers move, the projections recompute live, every change lands in an audit log you can roll back, and a simulated "live" system drifts underneath you so the readings feel real.
+It's a working front-end, not a mockup: the levers move, the projections recompute live, every lever change lands in an audit log you can roll back, and a simulated "live" system drifts underneath you so the readings feel real.
 
-> **On the terminology:** this prototype uses generalized language. Internal system names, proprietary metrics, and business-specific thresholds are abstracted to protect confidential information. The design decisions, constraints, and interactions are accurate representations of the real work.
+> **On the terminology:** this prototype uses generalized language. Internal system names have been changed, and all numbers are illustrative estimates, not real data. The design decisions, constraints, and interactions are accurate representations of the real work.
 
 ## What the screen does
+
+The number to watch is the **failed connection rate**: how often a client was ready to talk, but no banker was free to take the transfer (failed transfers ÷ transfers tried).
 
 A single operator surface, split into levers (left) and consequences (right):
 
 **Levers — left panel**
 - **Dial speed** — a 1.0×–2.0× multiplier on calls placed per available banker. The constraint is modeled: failed-connection rate rises slowly at low speeds and accelerates sharply past ~1.5×, so pushing harder has a visible cost.
 - **Protect against overdialing** — only dial harder when at least *N* spare bankers are free.
-- **Focus calls on a segment** — route priority to an opportunity group (High-value renewals, Lapsed accounts, Win-back, …) for a set window, then fall back to normal. Each segment carries its own calibrated failed-connection baseline.
+- **Focus calls on a segment** — route priority to an opportunity group (High-value renewals, Lapsed accounts, Win-back, …) for a set window, then fall back to normal. Each segment carries its own failed-connection baseline.
 - **When to slow down or stop** — operator-set **warn** and **pause** thresholds on failed-connection rate, with live validation (warn must sit below pause; a threshold already met by the current rate warns you it'll trigger immediately).
 - **Stop all dialing** — a hard stop with a reason and a resume timer, surfaced as a persistent banner and a live countdown. While stopped, every lever locks.
 
@@ -45,6 +47,7 @@ The detail that makes it read as a real tool, not a form:
 npm install
 npm run dev      # start the dev server (Vite)
 npm run build    # type-check + production build to dist/
+npm run check    # type-check + lint + build, the gate before any deploy
 npm run preview  # serve the production build
 ```
 
