@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Link, Routes, Route } from 'react-router-dom'
+import { Link, Routes, Route, useLocation } from 'react-router-dom'
 import {
   Broadcast,
   ArrowsSplit,
@@ -208,9 +208,12 @@ function formatCountdown(s: number | null): string {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+// Hover note on anything that is locked while dialing is stopped.
+const LOCKED_NOTE = 'Controls are locked while dialing is paused.'
+
 function LockableCard({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
   return (
-    <div title={disabled ? 'Controls are locked while dialing is paused.' : undefined}>
+    <div title={disabled ? LOCKED_NOTE : undefined}>
       <div className={`card${disabled ? ' card-disabled' : ''}`}>
         {children}
       </div>
@@ -281,10 +284,16 @@ function StatusRow({ label, value, detail, overall = false }: { label: string; v
 // ─── App (shell wrapper) ──────────────────────────────────────────────────────
 
 export default function App() {
+  const { pathname } = useLocation()
   return (
     <Shell navItems={navItems}>
+      {/* The dialing page stays mounted and is only hidden on the other pages,
+          so its change log, stop state and countdown survive a visit elsewhere. */}
+      <div style={{ display: pathname === '/' ? 'contents' : 'none' }}>
+        <DialingPage />
+      </div>
       <Routes>
-        <Route path="/" element={<DialingPage />} />
+        <Route path="/" element={null} />
         {Object.entries(PREVIEW_LABELS).map(([path, label]) => (
           <Route key={path} path={path} element={<PreviewOnlyPage label={label} />} />
         ))}
@@ -1023,10 +1032,10 @@ function DialingPage() {
                     </td>
                     <td className="td-action">
                       {!entry.isRollback && entry.before && !rolledBackIds.has(entry.id) && (
-                        <button className="btn-rollback" onClick={() => handleRollback(entry)}>Rollback</button>
+                        <button className="btn-rollback" disabled={disabled} title={disabled ? LOCKED_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
                       )}
                       {entry.isRollback && (
-                        <button className="btn-rollback" onClick={() => handleReapply(entry)}>Re-apply</button>
+                        <button className="btn-rollback" disabled={disabled} title={disabled ? LOCKED_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
                       )}
                     </td>
                   </tr>

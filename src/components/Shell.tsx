@@ -36,7 +36,8 @@ export default function Shell({ navItems, logo, children }: Props) {
       </div>
 
       {/* Main content */}
-      <main key={pathname} className="page-enter shell-main">
+      {/* No key here: a key would rebuild the page, and its state, on every nav click. */}
+      <main className="page-enter shell-main">
         {children}
       </main>
 

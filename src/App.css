@@ -415,9 +415,15 @@
     border-color var(--duration-fast) var(--ease-standard);
 }
 
-.btn-rollback:hover {
+.btn-rollback:hover:not(:disabled) {
   background: var(--surface-muted);
   border-color: var(--border-dashed);
+}
+
+/* Locked while dialing is stopped, like the levers. */
+.btn-rollback:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* ─── Cross-panel note ───────────────────────────────────────────────────── */
