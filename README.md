@@ -17,8 +17,8 @@ A single operator surface, split into levers (left) and consequences (right):
 **Levers — left panel**
 - **Dial speed** — a 1.0×–2.0× multiplier on calls placed per available banker. The constraint is modeled: failed-connection rate rises slowly at low speeds and accelerates sharply past ~1.5×, so pushing harder has a visible cost.
 - **Protect against overdialing** — only dial harder when at least *N* spare bankers are free.
-- **Focus calls on a segment** — route priority to an opportunity group (High-value renewals, Lapsed accounts, Win-back, …) for a set window, then fall back to normal. Each segment carries its own failed-connection baseline.
-- **When to slow down or stop** — operator-set **warn** and **pause** thresholds on failed-connection rate, with live validation (warn must sit below pause; a threshold already met by the current rate warns you it'll trigger immediately).
+- **Focus calls on a segment** — route priority to an opportunity group (High-value renewals, Lapsed accounts, Win-back, …) and set how many minutes it should last. Each segment carries its own failed-connection baseline. The prototype records the minutes; it does not count them down.
+- **When to slow down or stop** — operator-set **warn** and **pause** thresholds on failed-connection rate, with live validation (warn must sit below pause; a threshold the current rate already meets is flagged as you set it). In the prototype the thresholds drive the status reading; they do not stop dialing on their own.
 - **Stop all dialing** — a hard stop with a reason and a resume timer, surfaced as a persistent banner and a live countdown. While stopped, every lever locks.
 
 **Consequences — right panel**
@@ -37,7 +37,7 @@ The detail that makes it read as a real tool, not a form:
 
 ## Built with
 
-- **[Tiny Wire](https://linzlos.github.io/tiny-wire/)** ([source](https://github.com/LinzLos/tiny-wire)) — the design system this is built on; all tokens, type, and components come from it. Includes full light/dark theming with a persisted toggle.
+- **[Tiny Wire](https://linzlos.github.io/tiny-wire/)** ([source](https://github.com/LinzLos/tiny-wire)) — the design system this is built on; all tokens and type come from it. The components are the prototype's own, written against those tokens. Includes full light/dark theming with a persisted toggle.
 - **React 19** + **TypeScript** + **Vite** + **React Router** + **Tailwind CSS v4**.
 - Deployed on **Netlify** with SPA routing fallback.
 
