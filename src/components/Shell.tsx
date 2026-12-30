@@ -2,8 +2,8 @@
  * Shell — app layout wrapper
  *
  * Renders the floating Sidenav fixed to the top-left and a scrollable
- * main content area to its right. Applies the page-enter animation on
- * every route change via the `key` prop.
+ * main content area to its right. The page-enter animation plays once,
+ * when the app loads.
  *
  * On mobile (≤768px) the sidenav is hidden and replaced by a fixed
  * bottom navigation bar.
