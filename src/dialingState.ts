@@ -57,6 +57,8 @@ function valuesOf(controls: ControlState, patch: Partial<ControlState>): Partial
  *   match claims the lever; two entries can end on the same value, and without
  *   this the older one could be rolled back past the newer)
  * - canReapply: a rollback not yet re-applied, whose levers are still rolled back
+ * - blocked: offered entries that cannot be used right now because the result
+ *   would put the warn threshold at or above the pause threshold
  */
 export function logStatus(changes: ChangeEntry[], controls: ControlState) {
   const reapplied = new Set(changes.filter(c => c.reapplyOf).map(c => c.reapplyOf!))
@@ -80,7 +82,32 @@ export function logStatus(changes: ChangeEntry[], controls: ControlState) {
     levers.forEach(k => claimed.add(k))
     if (free) canRollback.add(c.id)
   }
-  return { rolledBack, reapplied, canRollback, canReapply }
+  const blocked = new Set(
+    changes.filter(c => (canRollback.has(c.id) || canReapply.has(c.id)) && c.before && wouldBreakThresholds(controls, c.before)).map(c => c.id)
+  )
+  return { rolledBack, reapplied, canRollback, canReapply, blocked }
+}
+
+/**
+ * The lever values a rollback of entry `id` would put back, or null if that
+ * rollback is not allowed right now. THE one statement of the rollback rule:
+ * the reducer applies exactly this, and the page asks it before touching a field.
+ */
+export function rollbackValues(state: DialingState, id: string): Partial<ControlState> | null {
+  const entry = state.changes.find(c => c.id === id)
+  if (!entry?.before || !entry.after) return null
+  const log = logStatus(state.changes, state.controls)
+  if (state.stop || !log.canRollback.has(id) || log.blocked.has(id)) return null
+  return entry.before
+}
+
+/** The same for re-applying rollback entry `id`: the values it would restore, or null if not allowed. */
+export function reapplyValues(state: DialingState, id: string): Partial<ControlState> | null {
+  const rollback = state.changes.find(c => c.id === id)
+  if (!rollback?.before || !rollback.after) return null
+  const log = logStatus(state.changes, state.controls)
+  if (state.stop || !log.canReapply.has(id) || log.blocked.has(id)) return null
+  return rollback.before
 }
 
 // ─── The ways the state can change ────────────────────────────────────────────
@@ -96,7 +123,12 @@ function logged(state: DialingState, at: number, diff: string, extras: Partial<L
 export function dialingReducer(state: DialingState, action: DialingAction): DialingState {
   switch (action.type) {
     // A lever was applied: record what it was and what it became.
+    // Refused while dialing is stopped, when nothing would change, and when it
+    // would leave the warn threshold at or above the pause threshold.
     case 'leversChanged': {
+      if (state.stop) return state
+      if (leversAre(state.controls, action.patch)) return state
+      if (wouldBreakThresholds(state.controls, action.patch)) return state
       const before = valuesOf(state.controls, action.patch)
       const next = { ...state, controls: { ...state.controls, ...action.patch } }
       return logged(next, action.at, action.diff, { before, after: action.patch })
@@ -105,23 +137,21 @@ export function dialingReducer(state: DialingState, action: DialingAction): Dial
     // Rollback puts back only the levers that entry changed. Refused unless the
     // entry is the one the log currently offers, and the result keeps warn below pause.
     case 'rolledBack': {
+      const values = rollbackValues(state, action.id)
       const entry = state.changes.find(c => c.id === action.id)
-      if (!entry?.before || !entry.after) return state
-      if (!logStatus(state.changes, state.controls).canRollback.has(entry.id)) return state
-      if (wouldBreakThresholds(state.controls, entry.before)) return state
-      const next = { ...state, controls: { ...state.controls, ...entry.before } }
-      return logged(next, action.at, `Rolled back: "${entry.diff}"`, { before: entry.after, after: entry.before, isRollback: true, rollbackOf: entry.id })
+      if (!values || !entry) return state
+      const next = { ...state, controls: { ...state.controls, ...values } }
+      return logged(next, action.at, `Rolled back: "${entry.diff}"`, { before: entry.after, after: values, isRollback: true, rollbackOf: entry.id })
     }
 
     // Re-apply reverses a rollback: the same levers go back to what they were just before it.
     case 'reapplied': {
+      const values = reapplyValues(state, action.id)
       const rollback = state.changes.find(c => c.id === action.id)
-      if (!rollback?.before || !rollback.after) return state
-      if (!logStatus(state.changes, state.controls).canReapply.has(rollback.id)) return state
-      if (wouldBreakThresholds(state.controls, rollback.before)) return state
+      if (!values || !rollback) return state
       const original = state.changes.find(c => c.id === rollback.rollbackOf)
-      const next = { ...state, controls: { ...state.controls, ...rollback.before } }
-      return logged(next, action.at, `Re-applied: "${original?.diff ?? rollback.diff}"`, { before: rollback.after, after: rollback.before, reapplyOf: rollback.id })
+      const next = { ...state, controls: { ...state.controls, ...values } }
+      return logged(next, action.at, `Re-applied: "${original?.diff ?? rollback.diff}"`, { before: rollback.after, after: values, reapplyOf: rollback.id })
     }
 
     // Stopping twice, or resuming when not stopped, changes nothing: so a timer
@@ -139,5 +169,8 @@ export function dialingReducer(state: DialingState, action: DialingAction): Dial
     // An evaluation window closed: freeze its result with the limits in force, and open the next window.
     case 'evalClosed':
       return { ...state, realized: { floor: action.floor, pauseLimit: state.controls.fcrPauseThreshold }, evalStartedAt: action.at }
+
+    default:
+      return state
   }
 }

@@ -17,7 +17,7 @@ import {
   calcProjected, fmtDate, formatCountdown, parseInRange, rateStatus, RATE_DOT, timeNow,
   type ChangeEntry, type ControlState,
 } from './model'
-import { dialingReducer, initialDialing, logStatus, wouldBreakThresholds } from './dialingState'
+import { dialingReducer, initialDialing, logStatus, reapplyValues, rollbackValues } from './dialingState'
 import './App.css'
 
 // ─── Nav ──────────────────────────────────────────────────────────────────────
@@ -189,17 +189,19 @@ function DialingPage() {
   }
 
   // Rollback and re-apply: the model decides whether each is allowed and what
-  // it does (see dialingState.ts). The page only keeps the fields in step.
+  // it sets (rollbackValues / reapplyValues). The page asks, then keeps the fields in step.
   function handleRollback(entry: ChangeEntry) {
-    if (!entry.before || !log.canRollback.has(entry.id) || wouldBreakThresholds(controls, entry.before)) return
+    const values = rollbackValues(doc, entry.id)
+    if (!values) return
     dispatch({ type: 'rolledBack', id: entry.id, at: timeNow() })
-    syncDrafts({ ...controls, ...entry.before })
+    syncDrafts({ ...controls, ...values })
   }
 
   function handleReapply(rollbackEntry: ChangeEntry) {
-    if (!rollbackEntry.before || !log.canReapply.has(rollbackEntry.id) || wouldBreakThresholds(controls, rollbackEntry.before)) return
+    const values = reapplyValues(doc, rollbackEntry.id)
+    if (!values) return
     dispatch({ type: 'reapplied', id: rollbackEntry.id, at: timeNow() })
-    syncDrafts({ ...controls, ...rollbackEntry.before })
+    syncDrafts({ ...controls, ...values })
   }
 
   function handleStopApply(resumeMinutes: number, reasonLabel: string) {
@@ -612,7 +614,7 @@ function DialingPage() {
               {!hasSimulatedEval && !disabled && (
                 <button
                   className="simulate-btn"
-                  onClick={() => dispatch({ type: 'evalClosed', floor: proj.dialsFloor, at: Date.now() })}
+                  onClick={() => dispatch({ type: 'evalClosed', floor: proj.dialsFloor, at: timeNow() })}
                 >
                   Simulate eval close →
                 </button>
@@ -719,10 +721,10 @@ function DialingPage() {
                     </td>
                     <td className="td-action">
                       {log.canRollback.has(entry.id) && (
-                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(controls, entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(controls, entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
+                        <button className="btn-rollback" disabled={disabled || log.blocked.has(entry.id)} title={disabled ? LOCKED_NOTE : log.blocked.has(entry.id) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
                       )}
                       {log.canReapply.has(entry.id) && (
-                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(controls, entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(controls, entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
+                        <button className="btn-rollback" disabled={disabled || log.blocked.has(entry.id)} title={disabled ? LOCKED_NOTE : log.blocked.has(entry.id) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
                       )}
                     </td>
                   </tr>
