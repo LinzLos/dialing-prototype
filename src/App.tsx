@@ -124,12 +124,18 @@ interface ChangeEntry {
   when:        Date
   diff:        string
   author:      string
-  rollbackTo:  ControlState
+  // Only the levers this change touched: their values before and after.
+  // Rolling back puts `before` back; re-applying puts `after` back. Other
+  // levers are left alone. Entries with no lever change (stop, resume) have neither.
+  before?:     Partial<ControlState>
+  after?:      Partial<ControlState>
   isRollback:  boolean
   rollbackOf?: string
 }
 
 // ─── Seed data ────────────────────────────────────────────────────────────────
+// The seeded log entries below must end at these values, so the log and the
+// levers agree when the page loads.
 
 const INITIAL: ControlState = {
   multiplier:        1.0,
@@ -144,17 +150,19 @@ const SEED_CHANGES: ChangeEntry[] = [
   {
     id:         'change_1',
     when:       new Date('2025-11-26T10:49:00'),
-    diff:       'Dial speed: 1.0 → 1.2',
+    diff:       'Dial speed: 1.2 → 1.0',
     author:     'T. Okafor',
-    rollbackTo: { ...INITIAL, multiplier: 1.0 },
+    before:     { multiplier: 1.2 },
+    after:      { multiplier: 1.0 },
     isRollback: false,
   },
   {
     id:         'change_2',
     when:       new Date('2025-11-26T09:49:00'),
-    diff:       'Protect against overdialing: 2 → 3',
+    diff:       'Protect against overdialing: 3 → 2',
     author:     'T. Okafor',
-    rollbackTo: { ...INITIAL, capacitySafety: 2 },
+    before:     { capacitySafety: 3 },
+    after:      { capacitySafety: 2 },
     isRollback: false,
   },
 ]
@@ -379,25 +387,26 @@ function DialingPage() {
     afterRelease(() => set(d => (d === rejected ? String(applied(controlsRef.current)) : d)))
   }
 
-  // Countdown ticker
-  useEffect(() => {
-    if (!stopApplied || resumeSecondsLeft === null || resumeSecondsLeft <= 0) return
-    const t = setTimeout(() => setResumeSecondsLeft(s => (s !== null && s > 0 ? s - 1 : 0)), 1000)
-    return () => clearTimeout(t)
-  }, [stopApplied, resumeSecondsLeft])
-
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  function logChange(diff: string, rollbackTo: ControlState, isRollback = false, rollbackOf?: string) {
+  type LogExtras = Pick<ChangeEntry, 'before' | 'after' | 'isRollback' | 'rollbackOf'>
+
+  function logChange(diff: string, extras: Partial<LogExtras> = {}) {
     const id = `change_${nextNum.current++}`
-    setChanges(prev => [{ id, when: new Date(), diff, author: 'You', rollbackTo, isRollback, rollbackOf }, ...prev])
+    setChanges(prev => [{ id, when: new Date(), diff, author: 'You', isRollback: false, ...extras }, ...prev])
     setHasInteracted(true)
   }
 
+  /** The current values of just the levers named in `patch`. */
+  function currentValuesOf(patch: Partial<ControlState>): Partial<ControlState> {
+    const keys = Object.keys(patch) as (keyof ControlState)[]
+    return Object.fromEntries(keys.map(k => [k, controls[k]]))
+  }
+
   function applyPatch(patch: Partial<ControlState>, diff: string) {
-    const rollbackTo = { ...controls }
+    const before = currentValuesOf(patch)
     setControls(c => ({ ...c, ...patch }))
-    logChange(diff, rollbackTo)
+    logChange(diff, { before, after: patch })
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
     setProjFlash(true)
     flashTimerRef.current = setTimeout(() => setProjFlash(false), 700)
@@ -412,19 +421,29 @@ function DialingPage() {
     setFcrPauseDraft(String(state.fcrPauseThreshold))
   }
 
-  function handleRollback(entry: ChangeEntry) {
-    const rollbackTo = { ...controls }
-    setControls(entry.rollbackTo)
-    syncDrafts(entry.rollbackTo)
-    logChange(`Rolled back: "${entry.diff}"`, rollbackTo, true, entry.id)
+  /** Set some levers to given values, and keep the fields showing them in step. */
+  function restoreLevers(values: Partial<ControlState>) {
+    const next = { ...controls, ...values }
+    setControls(next)
+    syncDrafts(next)
   }
 
+  // Rollback puts back only the levers that entry changed. Changes made since
+  // then to other levers stay as they are.
+  function handleRollback(entry: ChangeEntry) {
+    if (!entry.before) return
+    const before = currentValuesOf(entry.before)
+    restoreLevers(entry.before)
+    logChange(`Rolled back: "${entry.diff}"`, { before, after: entry.before, isRollback: true, rollbackOf: entry.id })
+  }
+
+  // Re-apply undoes a rollback: the same levers go back to what they were just before it.
   function handleReapply(rollbackEntry: ChangeEntry) {
+    if (!rollbackEntry.before) return
     const original = changes.find(c => c.id === rollbackEntry.rollbackOf)
-    const rollbackTo = { ...controls }
-    setControls(rollbackEntry.rollbackTo)
-    syncDrafts(rollbackEntry.rollbackTo)
-    logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, rollbackTo)
+    const before = currentValuesOf(rollbackEntry.before)
+    restoreLevers(rollbackEntry.before)
+    logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, { before, after: rollbackEntry.before })
   }
 
   function handleStopApply() {
@@ -436,15 +455,29 @@ function DialingPage() {
     setStopApplied(true)
     setStopExpanded(false)
     setResumeSecondsLeft(parseInt(stopResume) * 60)
-    logChange(`Dialing stopped — resume in ${stopResume} min · ${label}`, { ...controls })
+    logChange(`Dialing stopped — resume in ${stopResume} min · ${label}`)
   }
 
-  function handleResume() {
+  function handleResume(note = 'Dialing resumed') {
     setStopApplied(false)
     setStopExpanded(false)
     setResumeSecondsLeft(null)
-    logChange('Dialing resumed', { ...controls })
+    logChange(note)
   }
+
+  // Countdown ticker. It calls the latest handleResume through a ref, so the
+  // timer does not restart every time the page re-renders.
+  const resumeRef = useRef<(note?: string) => void>(() => {})
+  useEffect(() => { resumeRef.current = handleResume })
+  useEffect(() => {
+    if (!stopApplied || resumeSecondsLeft === null) return
+    const t = setTimeout(() => {
+      // When the timer runs out, dialing resumes by itself and the levers unlock.
+      if (resumeSecondsLeft <= 1) resumeRef.current('Dialing resumed — timer ended')
+      else setResumeSecondsLeft(resumeSecondsLeft - 1)
+    }, 1000)
+    return () => clearTimeout(t)
+  }, [stopApplied, resumeSecondsLeft])
 
   function handleFcrRevert() {
     if (
@@ -577,7 +610,7 @@ function DialingPage() {
           <span className="tag tag-danger">Hard stop</span>
           <span className="stop-banner-sep">·</span>
           <span className="stop-banner-meta">{stopReasonDisplay} · resumes in {formatCountdown(resumeSecondsLeft)}</span>
-          <button className="btn-ghost stop-banner-resume" onClick={handleResume}>Resume now</button>
+          <button className="btn-ghost stop-banner-resume" onClick={() => handleResume()}>Resume now</button>
         </div>
       )}
 
@@ -989,7 +1022,7 @@ function DialingPage() {
                       )}
                     </td>
                     <td className="td-action">
-                      {!entry.isRollback && !rolledBackIds.has(entry.id) && (
+                      {!entry.isRollback && entry.before && !rolledBackIds.has(entry.id) && (
                         <button className="btn-rollback" onClick={() => handleRollback(entry)}>Rollback</button>
                       )}
                       {entry.isRollback && (
