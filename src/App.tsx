@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Link, Routes, Route } from 'react-router-dom'
+import { Link, Routes, Route, useLocation } from 'react-router-dom'
 import {
   Broadcast,
   ArrowsSplit,
@@ -124,13 +124,15 @@ interface ChangeEntry {
   when:        Date
   diff:        string
   author:      string
-  // Only the levers this change touched: their values before and after.
-  // Rolling back puts `before` back; re-applying puts `after` back. Other
+  // Only the levers this change touched: their values before and after. Other
   // levers are left alone. Entries with no lever change (stop, resume) have neither.
   before?:     Partial<ControlState>
   after?:      Partial<ControlState>
+  // A rollback entry points at the change it took back; a re-apply entry points
+  // at the rollback it reversed. The badges and buttons are worked out from these.
   isRollback:  boolean
   rollbackOf?: string
+  reapplyOf?:  string
 }
 
 // ─── Seed data ────────────────────────────────────────────────────────────────
@@ -208,9 +210,14 @@ function formatCountdown(s: number | null): string {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+// Hover note on anything that is locked while dialing is stopped.
+const LOCKED_NOTE = 'Controls are locked while dialing is paused.'
+// Hover note on a rollback that would leave the warn threshold at or above the pause threshold.
+const THRESHOLD_ORDER_NOTE = 'This would put the warn threshold at or above the pause threshold. Change the other threshold first.'
+
 function LockableCard({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
   return (
-    <div title={disabled ? 'Controls are locked while dialing is paused.' : undefined}>
+    <div title={disabled ? LOCKED_NOTE : undefined}>
       <div className={`card${disabled ? ' card-disabled' : ''}`}>
         {children}
       </div>
@@ -281,10 +288,16 @@ function StatusRow({ label, value, detail, overall = false }: { label: string; v
 // ─── App (shell wrapper) ──────────────────────────────────────────────────────
 
 export default function App() {
+  const { pathname } = useLocation()
   return (
     <Shell navItems={navItems}>
+      {/* The dialing page stays mounted and is only hidden on the other pages,
+          so its change log, stop state and countdown survive a visit elsewhere. */}
+      <div style={{ display: pathname === '/' ? 'contents' : 'none' }}>
+        <DialingPage />
+      </div>
       <Routes>
-        <Route path="/" element={<DialingPage />} />
+        <Route path="/" element={null} />
         {Object.entries(PREVIEW_LABELS).map(([path, label]) => (
           <Route key={path} path={path} element={<PreviewOnlyPage label={label} />} />
         ))}
@@ -389,7 +402,7 @@ function DialingPage() {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  type LogExtras = Pick<ChangeEntry, 'before' | 'after' | 'isRollback' | 'rollbackOf'>
+  type LogExtras = Pick<ChangeEntry, 'before' | 'after' | 'isRollback' | 'rollbackOf' | 'reapplyOf'>
 
   function logChange(diff: string, extras: Partial<LogExtras> = {}) {
     const id = `change_${nextNum.current++}`
@@ -428,22 +441,41 @@ function DialingPage() {
     syncDrafts(next)
   }
 
-  // Rollback puts back only the levers that entry changed. Changes made since
-  // then to other levers stay as they are.
-  function handleRollback(entry: ChangeEntry) {
-    if (!entry.before) return
-    const before = currentValuesOf(entry.before)
-    restoreLevers(entry.before)
-    logChange(`Rolled back: "${entry.diff}"`, { before, after: entry.before, isRollback: true, rollbackOf: entry.id })
+  /** True when every lever named in `values` is at that value right now. */
+  function leversAre(values: Partial<ControlState>): boolean {
+    return (Object.keys(values) as (keyof ControlState)[]).every(k => controls[k] === values[k])
   }
 
-  // Re-apply undoes a rollback: the same levers go back to what they were just before it.
+  /** True when setting these levers would put the warn threshold at or above the pause threshold. */
+  function wouldBreakThresholds(values: Partial<ControlState>): boolean {
+    const next = { ...controls, ...values }
+    return next.fcrWarnThreshold >= next.fcrPauseThreshold
+  }
+
+  // Rollback puts back only the levers that entry changed. It is offered only
+  // while those levers still hold the entry's values, so the newest change to a
+  // lever is always the one you take back first.
+  function canRollback(entry: ChangeEntry): boolean {
+    return !entry.isRollback && !entry.reapplyOf && !!entry.before && !!entry.after
+      && !rolledBackIds.has(entry.id) && leversAre(entry.after)
+  }
+  function handleRollback(entry: ChangeEntry) {
+    if (!entry.before || !canRollback(entry) || wouldBreakThresholds(entry.before)) return
+    restoreLevers(entry.before)
+    logChange(`Rolled back: "${entry.diff}"`, { before: entry.after, after: entry.before, isRollback: true, rollbackOf: entry.id })
+  }
+
+  // Re-apply reverses a rollback: the same levers go back to what they were just
+  // before it. It is offered once, and only while the levers are still rolled back.
+  function canReapply(entry: ChangeEntry): boolean {
+    return entry.isRollback && !!entry.before && !!entry.after
+      && !reappliedIds.has(entry.id) && leversAre(entry.after)
+  }
   function handleReapply(rollbackEntry: ChangeEntry) {
-    if (!rollbackEntry.before) return
+    if (!rollbackEntry.before || !canReapply(rollbackEntry) || wouldBreakThresholds(rollbackEntry.before)) return
     const original = changes.find(c => c.id === rollbackEntry.rollbackOf)
-    const before = currentValuesOf(rollbackEntry.before)
     restoreLevers(rollbackEntry.before)
-    logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, { before, after: rollbackEntry.before })
+    logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, { before: rollbackEntry.after, after: rollbackEntry.before, reapplyOf: rollbackEntry.id })
   }
 
   function handleStopApply() {
@@ -518,8 +550,10 @@ function DialingPage() {
     stopReason === 'capacity'   ? 'Capacity constraint' :
     stopReason === 'planned'    ? 'Planned pause' : 'Other'
 
+  // Rollbacks that were later re-applied, and changes whose rollback still stands.
+  const reappliedIds = new Set(changes.filter(c => c.reapplyOf).map(c => c.reapplyOf!))
   const rolledBackIds = new Set(
-    changes.filter(c => c.isRollback && c.rollbackOf).map(c => c.rollbackOf!)
+    changes.filter(c => c.isRollback && c.rollbackOf && !reappliedIds.has(c.id)).map(c => c.rollbackOf!)
   )
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -1022,11 +1056,11 @@ function DialingPage() {
                       )}
                     </td>
                     <td className="td-action">
-                      {!entry.isRollback && entry.before && !rolledBackIds.has(entry.id) && (
-                        <button className="btn-rollback" onClick={() => handleRollback(entry)}>Rollback</button>
+                      {canRollback(entry) && (
+                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
                       )}
-                      {entry.isRollback && (
-                        <button className="btn-rollback" onClick={() => handleReapply(entry)}>Re-apply</button>
+                      {canReapply(entry) && (
+                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
                       )}
                     </td>
                   </tr>
