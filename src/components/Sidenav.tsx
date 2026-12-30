@@ -6,7 +6,7 @@
  *
  * Usage:
  *   const myNavItems = [
- *     { path: '/', label: 'Home', viewBox: '0 0 20 20', d: 'M...' },
+ *     { path: '/', label: 'Home', shortLabel: 'Home', Icon: House },  // Icon is a Phosphor icon
  *   ]
  *   <Sidenav navItems={myNavItems} />
  */
@@ -21,13 +21,13 @@ export type NavItem = {
   /** One word for the phone bottom bar, where the full label does not fit. */
   shortLabel?: string
   Icon: PhosphorIcon
-  /** false = routes to a "Preview only" stub page. Defaults to true. */
+  /** Marks a page that is a "Preview only" stub. Nothing reads this yet; App.tsx decides by path. */
   preview?: boolean
 }
 
 type Props = {
   navItems: NavItem[]
-  /** Override the brand logo SVG. Defaults to the Shift logomark. */
+  /** Override the brand logo SVG. Defaults to the key logomark below. */
   logo?: React.ReactNode
 }
 

@@ -473,7 +473,7 @@ function DialingPage() {
     if (!stopApplied || resumeSecondsLeft === null) return
     const t = setTimeout(() => {
       // When the timer runs out, dialing resumes by itself and the levers unlock.
-      if (resumeSecondsLeft <= 1) resumeRef.current('Dialing resumed — timer ended')
+      if (resumeSecondsLeft <= 1) resumeRef.current('Dialing resumed when the timer ended')
       else setResumeSecondsLeft(resumeSecondsLeft - 1)
     }, 1000)
     return () => clearTimeout(t)
