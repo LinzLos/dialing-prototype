@@ -123,6 +123,11 @@ export function rateStatus(rate: number, warn: number, pause: number): RateStatu
 /** The dot colour class for a rate status. */
 export const RATE_DOT: Record<RateStatus, string> = { ok: 'dot-green', warn: 'dot-amber', critical: 'dot-red' }
 
+/** The current time in milliseconds. For event handlers and timers, never for rendering. */
+export function timeNow(): number {
+  return Date.now()
+}
+
 export function formatCountdown(s: number | null): string {
   if (s === null || s <= 0) return '0:00'
   const mins = Math.floor(s / 60)

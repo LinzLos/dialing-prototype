@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import {
   Broadcast,
@@ -9,11 +9,12 @@ import {
 } from '@phosphor-icons/react'
 import Shell from './components/Shell'
 import PreviewOnlyPage from './components/PreviewOnlyPage'
+import StopPopover from './components/StopPopover'
 import { LockableCard, StatusBar, StatusRow } from './components/StatusParts'
 import {
   BASELINE_DIALS, CURRENT_DIALS, CURRENT_FCR, REALIZED_DIALS, REALIZED_FCR, SEGMENT_FCR,
   INITIAL, SEED_CHANGES, LOCKED_NOTE, THRESHOLD_ORDER_NOTE,
-  calcProjected, fmtDate, formatCountdown, parseInRange, rateStatus, RATE_DOT,
+  calcProjected, fmtDate, formatCountdown, parseInRange, rateStatus, RATE_DOT, timeNow,
   type ChangeEntry, type ControlState,
 } from './model'
 import './App.css'
@@ -72,11 +73,23 @@ function DialingPage() {
   const [fcrPauseDraft, setFcrPauseDraft] = useState(String(INITIAL.fcrPauseThreshold))
 
   // Stop dialing
-  const [stopApplied,       setStopApplied]       = useState(false)
-  const [stopExpanded,      setStopExpanded]       = useState(false)
-  const [resumeSecondsLeft, setResumeSecondsLeft] = useState<number | null>(null)
-  const [stopResume,        setStopResume]         = useState('30')
-  const [stopReason,        setStopReason]         = useState('technical')
+  // One record says dialing is stopped, why, and when it resumes. Everything
+  // else about the stop (locked levers, the banner, the countdown) is read from it.
+  const [stop, setStop] = useState<{ reasonLabel: string; resumeAt: number } | null>(null)
+  const stopApplied = stop !== null
+  const [clock, setClock] = useState(() => Date.now())   // ticks once a second while stopped
+  const resumeSecondsLeft = stop ? Math.max(0, Math.ceil((stop.resumeAt - clock) / 1000)) : null
+  // The Stop form is open only on the visit it was opened in: going to another
+  // page closes it, and it stays closed when you come back.
+  const location = useLocation()
+  const [stopOpenedAt, setStopOpenedAt] = useState<string | null>(null)
+  const stopExpanded = stopOpenedAt === location.key && !stopApplied
+  const stopControlRef = useRef<HTMLDivElement>(null)
+  const stopTriggerRef = useRef<HTMLButtonElement>(null)
+  const closeStopForm = useCallback(() => {
+    setStopOpenedAt(null)
+    stopTriggerRef.current?.focus({ preventScroll: true })
+  }, [])
 
   // Outcome tracker config
   const [tolerance,         setTolerance]         = useState(10)
@@ -185,6 +198,11 @@ function DialingPage() {
       applyPatch({ multiplier: multDraft }, `Dial speed: ${controls.multiplier.toFixed(1)} → ${multDraft.toFixed(1)}`)
   }
 
+  // Enter applies a number field the same way leaving it does.
+  function commitOnEnter(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') e.currentTarget.blur()
+  }
+
   function syncDrafts(state: ControlState) {
     setMultDraft(state.multiplier)
     setCapDraft(String(state.capacitySafety))
@@ -216,8 +234,7 @@ function DialingPage() {
   // while those levers still hold the entry's values, so the newest change to a
   // lever is always the one you take back first.
   function canRollback(entry: ChangeEntry): boolean {
-    return !entry.isRollback && !entry.reapplyOf && !!entry.before && !!entry.after
-      && !rolledBackIds.has(entry.id) && leversAre(entry.after)
+    return rollbackableIds.has(entry.id)
   }
   function handleRollback(entry: ChangeEntry) {
     if (!entry.before || !canRollback(entry) || wouldBreakThresholds(entry.before)) return
@@ -238,38 +255,37 @@ function DialingPage() {
     logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, { before: rollbackEntry.after, after: rollbackEntry.before, reapplyOf: rollbackEntry.id })
   }
 
-  function handleStopApply() {
-    const label = stopReason === 'technical'  ? 'Technical issue'
-                : stopReason === 'compliance' ? 'Compliance hold'
-                : stopReason === 'capacity'   ? 'Capacity constraint'
-                : stopReason === 'planned'    ? 'Planned pause'
-                : 'Other'
-    setStopApplied(true)
-    setStopExpanded(false)
-    setResumeSecondsLeft(parseInt(stopResume) * 60)
-    logChange(`Dialing stopped — resume in ${stopResume} min · ${label}`)
+  function handleStopApply(resumeMinutes: number, reasonLabel: string) {
+    const startedAt = timeNow()
+    setClock(startedAt)
+    setStop({ reasonLabel, resumeAt: startedAt + resumeMinutes * 60 * 1000 })
+    setStopOpenedAt(null)
+    // Anything half-typed goes back to the applied value, so a locked field never shows a number that is not in force.
+    syncDrafts(controls)
+    logChange(`Dialing stopped — resume in ${resumeMinutes} min · ${reasonLabel}`)
   }
 
   function handleResume(note = 'Dialing resumed') {
-    setStopApplied(false)
-    setStopExpanded(false)
-    setResumeSecondsLeft(null)
+    setStop(null)
+    setStopOpenedAt(null)
     logChange(note)
   }
 
-  // Countdown ticker. It calls the latest handleResume through a ref, so the
-  // timer does not restart every time the page re-renders.
+  // Countdown. The time left is always worked out from the resume time, so a
+  // tab left in the background catches up when you return. The tick calls the
+  // latest handleResume through a ref, so the timer is not rebuilt on every render.
   const resumeRef = useRef<(note?: string) => void>(() => {})
   useEffect(() => { resumeRef.current = handleResume })
   useEffect(() => {
-    if (!stopApplied || resumeSecondsLeft === null) return
-    const t = setTimeout(() => {
+    if (!stop) return
+    const t = setInterval(() => {
+      const t0 = Date.now()
       // When the timer runs out, dialing resumes by itself and the levers unlock.
-      if (resumeSecondsLeft <= 1) resumeRef.current('Dialing resumed when the timer ended')
-      else setResumeSecondsLeft(resumeSecondsLeft - 1)
+      if (t0 >= stop.resumeAt) resumeRef.current('Dialing resumed when the timer ended')
+      else setClock(t0)
     }, 1000)
-    return () => clearTimeout(t)
-  }, [stopApplied, resumeSecondsLeft])
+    return () => clearInterval(t)
+  }, [stop])
 
   function handleFcrRevert() {
     if (
@@ -296,7 +312,9 @@ function DialingPage() {
   const pauseBelowCurrent = !isNaN(fcrPauseVal) && fcrPauseVal <= liveFcrReading
   const warnAbovePause    = !isNaN(fcrWarnVal) && !isNaN(fcrPauseVal) && fcrWarnVal >= fcrPauseVal
   const liveFcrWarn       = !isNaN(fcrWarnVal)  ? fcrWarnVal  : controls.fcrWarnThreshold
-  const liveFcrPause      = !isNaN(fcrPauseVal) ? fcrPauseVal : controls.fcrPauseThreshold
+  // A pause value being typed previews in the projection only once it is one
+  // that could be applied: in range and above the warn threshold.
+  const liveFcrPause      = !isNaN(fcrPauseVal) && !warnAbovePause ? fcrPauseVal : controls.fcrPauseThreshold
   // No-segment baseline tracks the live reading; segment profiles are calibrated independently
   const segmentBaseFcr    = controls.priorityGroup === '' ? liveFcrReading : (SEGMENT_FCR[controls.priorityGroup] ?? liveFcrReading)
   const proj              = calcProjected({ ...controls, multiplier: multDraft, fcrWarnThreshold: liveFcrWarn, fcrPauseThreshold: liveFcrPause }, tolerance, segmentBaseFcr, liveDialsReading)
@@ -312,17 +330,25 @@ function DialingPage() {
   const hasInteracted     = changes.some(c => c.author === 'You' && c.after)
     || multDraft !== controls.multiplier
     || liveFcrPause !== controls.fcrPauseThreshold   // a pause threshold being typed already drives the projection
-  const stopReasonDisplay =
-    stopReason === 'technical'  ? 'Technical issue' :
-    stopReason === 'compliance' ? 'Compliance hold' :
-    stopReason === 'capacity'   ? 'Capacity constraint' :
-    stopReason === 'planned'    ? 'Planned pause' : 'Other'
 
   // Rollbacks that were later re-applied, and changes whose rollback still stands.
   const reappliedIds = new Set(changes.filter(c => c.reapplyOf).map(c => c.reapplyOf!))
   const rolledBackIds = new Set(
     changes.filter(c => c.isRollback && c.rollbackOf && !reappliedIds.has(c.id)).map(c => c.rollbackOf!)
   )
+  // Which entries can be rolled back: a change whose levers still hold its
+  // values, and only the newest such change for each lever. (The log is newest
+  // first, so the first match claims the lever.) Two entries can end on the
+  // same value; without this, the older one could be rolled back past the newer.
+  const rollbackableIds = new Set<string>()
+  const claimedLevers = new Set<string>()
+  for (const c of changes) {
+    if (c.isRollback || c.reapplyOf || !c.before || !c.after || rolledBackIds.has(c.id) || !leversAre(c.after)) continue
+    const levers = Object.keys(c.after)
+    if (levers.some(k => claimedLevers.has(k))) continue
+    levers.forEach(k => claimedLevers.add(k))
+    rollbackableIds.add(c.id)
+  }
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -340,59 +366,27 @@ function DialingPage() {
           <span className="reset-note">Levers reset at 6:00 AM ET next day</span>
 
           {/* Stop all dialing — trigger always visible, form floats as popover */}
-          <div className="stop-header-control">
+          <div className="stop-header-control" ref={stopControlRef}>
 
             {/* Trigger — always shown unless dialing is stopped */}
             {!stopApplied && (
               <button
+                ref={stopTriggerRef}
                 className={`btn-stop${stopExpanded ? ' btn-stop--open' : ''}`}
-                onClick={() => setStopExpanded(v => !v)}
+                aria-expanded={stopExpanded}
+                aria-haspopup="dialog"
+                onClick={() => setStopOpenedAt(stopExpanded ? null : location.key)}
               >
                 Stop all dialing
                 <span className="tag tag-danger">Hard stop</span>
               </button>
             )}
 
-            {/* Scrim — mobile only, closes popover on tap */}
-            {!stopApplied && stopExpanded && (
-              <div className="stop-scrim" onClick={() => setStopExpanded(false)} />
-            )}
+            {/* Scrim — mobile only, closes the form on tap */}
+            {stopExpanded && <div className="stop-scrim" onClick={closeStopForm} />}
 
-            {/* Popover — floats below the trigger, no layout shift */}
-            {!stopApplied && stopExpanded && (
-              <div className="stop-popover">
-                <div className="stop-intent-row">
-                  <span className="stop-intent-label">Stop all dialing</span>
-                  <span className="tag tag-danger">Hard stop</span>
-                </div>
-                <div className="stop-expand">
-                  <div className="field-group" style={{ marginBottom: 0 }}>
-                    <label className="field-label" htmlFor="stop-resume-hdr">Resume after</label>
-                    <select id="stop-resume-hdr" className="select" value={stopResume} onChange={e => setStopResume(e.target.value)}>
-                      <option value="15">15 min</option>
-                      <option value="30">30 min</option>
-                      <option value="60">60 min</option>
-                      <option value="120">2 hours</option>
-                      <option value="240">4 hours</option>
-                    </select>
-                  </div>
-                  <div className="field-group" style={{ marginBottom: 0 }}>
-                    <label className="field-label" htmlFor="stop-reason-hdr">Reason</label>
-                    <select id="stop-reason-hdr" className="select" value={stopReason} onChange={e => setStopReason(e.target.value)}>
-                      <option value="technical">Technical issue</option>
-                      <option value="compliance">Compliance hold</option>
-                      <option value="capacity">Capacity constraint</option>
-                      <option value="planned">Planned pause</option>
-                      <option value="other">Other</option>
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', gap: 'var(--space-8)', alignItems: 'center' }}>
-                    <button className="btn-danger" onClick={handleStopApply}>Apply</button>
-                    <button className="btn-ghost" onClick={() => setStopExpanded(false)}>Cancel</button>
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* The form floats below the trigger, with no layout shift */}
+            {stopExpanded && <StopPopover onApply={handleStopApply} onClose={closeStopForm} boundary={stopControlRef} />}
 
           </div>
         </div>
@@ -405,13 +399,13 @@ function DialingPage() {
       </p>
 
       {/* ── Pause banner ─────────────────────────────────────────────────── */}
-      {stopApplied && (
+      {stop && (
         <div className="stop-banner">
           <span className="stop-banner-dot" />
           <span className="stop-banner-label">Dialing stopped</span>
           <span className="tag tag-danger">Hard stop</span>
           <span className="stop-banner-sep">·</span>
-          <span className="stop-banner-meta">{stopReasonDisplay} · resumes in {formatCountdown(resumeSecondsLeft)}</span>
+          <span className="stop-banner-meta">{stop.reasonLabel} · resumes in {formatCountdown(resumeSecondsLeft)}</span>
           <button className="btn-ghost stop-banner-resume" onClick={() => handleResume()}>Resume now</button>
         </div>
       )}
@@ -450,7 +444,7 @@ function DialingPage() {
           <LockableCard disabled={disabled}>
             <label className="section-heading" htmlFor="cap-input">Protect against overdialing</label>
             <input
-              id="cap-input" type="number" min={0} max={50}
+              id="cap-input" type="number" onKeyDown={commitOnEnter} min={0} max={50}
               className="input input-sm" value={capDraft} disabled={disabled} aria-invalid={isNaN(capVal)}
               onChange={e => setCapDraft(e.target.value)}
               onBlur={() => {
@@ -520,7 +514,7 @@ function DialingPage() {
               <div className="field-group">
                 <label className="field-label" htmlFor="priority-ttl">Priority window (minutes)</label>
                 <input
-                  id="priority-ttl" type="number" min={1} max={1440}
+                  id="priority-ttl" type="number" onKeyDown={commitOnEnter} min={1} max={1440}
                   className="input input-sm" value={ttlDraft} disabled={disabled} aria-invalid={isNaN(ttlVal)}
                   onChange={e => setTtlDraft(e.target.value)}
                   onBlur={() => {
@@ -549,14 +543,15 @@ function DialingPage() {
             <div className="fcr-current">
               <span className="helper">Current rate</span>
               <span className="fcr-rate">
-                <span className={`dot ${RATE_DOT[rateStatus(liveFcrReading, controls.fcrWarnThreshold, controls.fcrPauseThreshold)]}`} />
-                {liveFcrReading}%
+                {/* No calls are being placed while stopped, so there is no rate to show. */}
+                <span className={`dot ${disabled ? 'dot-muted' : RATE_DOT[rateStatus(liveFcrReading, controls.fcrWarnThreshold, controls.fcrPauseThreshold)]}`} />
+                {disabled ? '—' : `${liveFcrReading}%`}
               </span>
             </div>
             <div className="field-group">
               <label className="field-label" htmlFor="fcr-warn">Warn threshold (%)</label>
               <input
-                id="fcr-warn" type="number" min={0} max={100} step={0.5}
+                id="fcr-warn" type="number" onKeyDown={commitOnEnter} min={0} max={100} step={0.5}
                 className="input input-sm" value={fcrWarnDraft} disabled={disabled} aria-invalid={isNaN(fcrWarnVal) || warnAbovePause}
                 onChange={e => setFcrWarnDraft(e.target.value)}
                 onBlur={() => {
@@ -585,7 +580,7 @@ function DialingPage() {
             <div className="field-group">
               <label className="field-label" htmlFor="fcr-pause">Pause threshold (%)</label>
               <input
-                id="fcr-pause" type="number" min={0} max={100} step={0.5}
+                id="fcr-pause" type="number" onKeyDown={commitOnEnter} min={0} max={100} step={0.5}
                 className="input input-sm" value={fcrPauseDraft} disabled={disabled} aria-invalid={isNaN(fcrPauseVal) || warnAbovePause}
                 onChange={e => setFcrPauseDraft(e.target.value)}
                 onBlur={() => {
@@ -669,7 +664,7 @@ function DialingPage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                 <label className="field-label" htmlFor="tol-input">Dials can fall up to this % below baseline before flagging</label>
                 <input
-                  id="tol-input" type="number" min={0} max={50}
+                  id="tol-input" type="number" onKeyDown={commitOnEnter} min={0} max={50} disabled={disabled}
                   className="input input-sm" value={tolDraft} aria-invalid={isNaN(tolVal)}
                   onFocus={() => { tolBefore.current = tolerance }}
                   onChange={e => {
@@ -693,7 +688,7 @@ function DialingPage() {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                 <label className="field-label" htmlFor="eval-window">Evaluation window</label>
-                <select id="eval-window" className="select" value={evalWindow} onChange={e => setEvalWindow(e.target.value)} style={{ width: 'fit-content' }}>
+                <select id="eval-window" className="select" disabled={disabled} value={evalWindow} onChange={e => setEvalWindow(e.target.value)} style={{ width: 'fit-content' }}>
                   <option value="1">1 hour</option>
                   <option value="2">2 hours</option>
                   <option value="4">4 hours</option>
@@ -702,7 +697,7 @@ function DialingPage() {
               </div>
             </div>
             <div className="baseline-strip">
-              <span className="helper">Baseline failed connection rate: <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{CURRENT_FCR}%</strong></span>
+              <span className="helper">Baseline failed connection rate: <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{controls.priorityGroup === '' ? CURRENT_FCR : (SEGMENT_FCR[controls.priorityGroup] ?? CURRENT_FCR)}%</strong></span>
               <span className="baseline-sep" />
               <span className="helper">Baseline dials/hour: <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{BASELINE_DIALS}</strong></span>
               <span className="baseline-sep" />

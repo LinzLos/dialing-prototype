@@ -32,8 +32,9 @@ export function StatusBar({ stopActive, controls, liveFcr }: { stopActive: boole
       <div className="status-stat">
         <span className="status-stat-label">Failed connections</span>
         <span className="status-stat-value">
-          <span className={`dot ${RATE_DOT[fcrStatus]}`} />
-          {liveFcr}%
+          {/* No calls are being placed while stopped, so there is no rate to show. */}
+          <span className={`dot ${stopActive ? 'dot-muted' : RATE_DOT[fcrStatus]}`} />
+          {stopActive ? '—' : `${liveFcr}%`}
         </span>
         <span className="status-stat-context">of transfers · warn {controls.fcrWarnThreshold}% · pause {controls.fcrPauseThreshold}%</span>
       </div>
