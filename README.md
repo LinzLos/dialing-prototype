@@ -47,7 +47,7 @@ The detail that makes it read as a real tool, not a form:
 npm install
 npm run dev      # start the dev server (Vite)
 npm run build    # type-check + production build to dist/
-npm run check    # type-check + lint + build, the gate before any deploy
+npm run check    # type-check + lint + Tiny Wire drift check + build, the gate before any deploy
 npm run preview  # serve the production build
 ```
 
