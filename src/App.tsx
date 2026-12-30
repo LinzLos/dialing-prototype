@@ -91,9 +91,11 @@ function DialingPage() {
 
   // Live readings — drift slightly over time to simulate a running system
   const [liveOffset, setLiveOffset] = useState({ fcr: 0, dials: 0 })
+  const [now,        setNow]        = useState(() => Date.now())   // the clock, refreshed with each reading
 
   useEffect(() => {
     const tick = () => {
+      setNow(Date.now())
       setLiveOffset({
         fcr:   parseFloat(((Math.random() - 0.5) * 0.4).toFixed(1)),  // ±0.2%
         dials: Math.round((Math.random() - 0.5) * 8),                 // ±4/hr
@@ -178,6 +180,7 @@ function DialingPage() {
   // The dial speed is applied, and logged, when the drag or key press ends:
   // on release of a mouse, finger or pen, on key up, or when focus leaves.
   function commitDialSpeed() {
+    if (stopApplied) return
     if (multDraft !== controls.multiplier)
       applyPatch({ multiplier: multDraft }, `Dial speed: ${controls.multiplier.toFixed(1)} → ${multDraft.toFixed(1)}`)
   }
@@ -298,11 +301,17 @@ function DialingPage() {
   const segmentBaseFcr    = controls.priorityGroup === '' ? liveFcrReading : (SEGMENT_FCR[controls.priorityGroup] ?? liveFcrReading)
   const proj              = calcProjected({ ...controls, multiplier: multDraft, fcrWarnThreshold: liveFcrWarn, fcrPauseThreshold: liveFcrPause }, tolerance, segmentBaseFcr, liveDialsReading)
   const disabled          = stopApplied
-  const nextEvalFormatted = new Date(evalStartedAt + parseInt(evalWindow) * 60 * 60 * 1000)
+  // Windows repeat from when the first one opened, so the time shown holds
+  // still until that window closes and then moves on to the next. It is never in the past.
+  const evalWindowMs      = parseInt(evalWindow) * 60 * 60 * 1000
+  const windowsElapsed    = Math.max(1, Math.ceil((now - evalStartedAt) / evalWindowMs))
+  const nextEvalFormatted = new Date(evalStartedAt + windowsElapsed * evalWindowMs)
     .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
   // Whether this session has changed a lever: a logged lever change of yours,
   // or a dial speed being dragged right now. Stop and resume do not count.
-  const hasInteracted     = changes.some(c => c.author === 'You' && c.after) || multDraft !== controls.multiplier
+  const hasInteracted     = changes.some(c => c.author === 'You' && c.after)
+    || multDraft !== controls.multiplier
+    || liveFcrPause !== controls.fcrPauseThreshold   // a pause threshold being typed already drives the projection
   const stopReasonDisplay =
     stopReason === 'technical'  ? 'Technical issue' :
     stopReason === 'compliance' ? 'Compliance hold' :
@@ -425,6 +434,7 @@ function DialingPage() {
                 value={multDraft} disabled={disabled} className="lever-slider"
                 onChange={e => setMultDraft(parseFloat(e.target.value))}
                 onPointerUp={commitDialSpeed}
+                onPointerCancel={commitDialSpeed}
                 onKeyUp={commitDialSpeed}
                 onBlur={commitDialSpeed}
               />
