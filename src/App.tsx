@@ -967,11 +967,12 @@ function DialingPage() {
           {/* Recent changes */}
           <div className="card">
             <div className="section-heading">What changed</div>
+            <div className="changes-scroll">
             <table className="changes-table">
               <thead>
                 <tr>
                   <th>When</th>
-                  <th>Who</th>
+                  <th className="td-author">Who</th>
                   <th>What</th>
                   <th></th>
                 </tr>
@@ -999,6 +1000,7 @@ function DialingPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
         </div>

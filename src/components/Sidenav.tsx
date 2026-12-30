@@ -11,7 +11,7 @@
  *   <Sidenav navItems={myNavItems} />
  */
 
-import { useState } from 'react'
+import { useTheme } from './useTheme'
 import { Link, useLocation } from 'react-router-dom'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 
@@ -69,14 +69,7 @@ function IconMoon() {
 }
 
 function ThemeToggle() {
-  const [dark, setDark] = useState(() => document.documentElement.getAttribute('data-theme') === 'dark')
-  const toggle = () => {
-    const next = !dark
-    setDark(next)
-    if (next) document.documentElement.setAttribute('data-theme', 'dark')
-    else document.documentElement.removeAttribute('data-theme')
-    try { localStorage.setItem('tw-theme', next ? 'dark' : 'light') } catch { /* ignore */ }
-  }
+  const { dark, toggle } = useTheme()
   return (
     <div className="nav-item-wrap" style={{ position: 'relative', display: 'flex', justifyContent: 'center' }}>
       <button

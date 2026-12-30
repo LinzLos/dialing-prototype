@@ -13,6 +13,7 @@
 .shell-main {
   margin-left: 96px;
   flex: 1;
+  min-width: 0; /* lets the page narrow to the screen; wide content scrolls inside its own card */
   min-height: 100vh;
   padding: 16px 24px 24px 0;
 }
@@ -1062,6 +1063,11 @@
 
 /* ─── Changes table ──────────────────────────────────────────────────────── */
 
+/* A table wider than its card scrolls inside the card, so the page never scrolls sideways. */
+.changes-scroll {
+  overflow-x: auto;
+}
+
 .changes-table {
   width: 100%;
   border-collapse: collapse;
@@ -1175,7 +1181,8 @@
 
 /* ─── Mobile ─────────────────────────────────────────────────────────────── */
 
-@media (max-width: 768px) {
+/* Phones, and any screen too short for the rail (a phone on its side). */
+@media (max-width: 768px), (max-height: 500px) {
 
   /* ── Shell ── */
   .shell-sidenav {
@@ -1230,6 +1237,20 @@
 
   .mobile-nav-item--active .mobile-nav-label {
     color: var(--brand);
+  }
+
+  /* The theme switch: an icon at the end of the bar, the width of a comfortable tap. */
+  .mobile-nav-theme {
+    flex: 0 0 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
   }
 
   /* ── Page layout ── */
@@ -1362,6 +1383,10 @@
 
   .changes-table {
     font-size: var(--text-sm);
+  }
+
+  .td-when {
+    white-space: normal;
   }
 
   /* ── Dials grid — stack on very small screens ── */
