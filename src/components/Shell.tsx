@@ -12,7 +12,9 @@
  */
 
 import { Link, useLocation } from 'react-router-dom'
+import { Moon, Sun } from '@phosphor-icons/react'
 import Sidenav, { type NavItem } from './Sidenav'
+import { useTheme } from './useTheme'
 
 type Props = {
   navItems: NavItem[]
@@ -23,6 +25,7 @@ type Props = {
 
 export default function Shell({ navItems, logo, children }: Props) {
   const { pathname } = useLocation()
+  const { dark, toggle } = useTheme()
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--surface-page)' }}>
@@ -55,6 +58,16 @@ export default function Shell({ navItems, logo, children }: Props) {
             </Link>
           )
         })}
+        {/* The rail holds the theme switch on desktop; on phones it lives at the end of the bar. */}
+        <button
+          type="button"
+          className="mobile-nav-theme"
+          onClick={toggle}
+          aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-pressed={dark}
+        >
+          {dark ? <Sun size={22} weight="regular" /> : <Moon size={22} weight="regular" />}
+        </button>
       </nav>
 
     </div>
