@@ -13,7 +13,7 @@ import { LockableCard, StatusBar, StatusRow } from './components/StatusParts'
 import {
   BASELINE_DIALS, CURRENT_DIALS, CURRENT_FCR, REALIZED_DIALS, REALIZED_FCR, SEGMENT_FCR,
   INITIAL, SEED_CHANGES, LOCKED_NOTE, THRESHOLD_ORDER_NOTE,
-  calcProjected, fmtDate, formatCountdown, parseInRange,
+  calcProjected, fmtDate, formatCountdown, parseInRange, rateStatus, RATE_DOT,
   type ChangeEntry, type ControlState,
 } from './model'
 import './App.css'
@@ -82,12 +82,16 @@ function DialingPage() {
   const [tolerance,         setTolerance]         = useState(10)
   const [tolDraft,          setTolDraft]          = useState('10')
   const [evalWindow,        setEvalWindow]         = useState('2')
-  const [hasSimulatedEval,  setHasSimulatedEval]  = useState(false)
-  const [realizedFloor,     setRealizedFloor]      = useState(0)
+  // The last evaluation window's result, frozen with the limits it was judged
+  // against. Null until an evaluation has closed.
+  const [realized, setRealized] = useState<{ floor: number; pauseLimit: number } | null>(null)
+  const hasSimulatedEval = realized !== null
+  // When the current evaluation window opened. The "next evaluation" time counts from here.
+  const [evalStartedAt, setEvalStartedAt] = useState(() => Date.now())
 
   // Live readings — drift slightly over time to simulate a running system
   const [liveOffset, setLiveOffset] = useState({ fcr: 0, dials: 0 })
-  const [now,        setNow]        = useState(() => Date.now())
+  const [now,        setNow]        = useState(() => Date.now())   // the clock, refreshed with each reading
 
   useEffect(() => {
     const tick = () => {
@@ -107,7 +111,6 @@ function DialingPage() {
 
   // Change log
   const [changes,       setChanges]       = useState<ChangeEntry[]>(SEED_CHANGES)
-  const [hasInteracted, setHasInteracted] = useState(false)
   const [projFlash,     setProjFlash]     = useState(false)
   const nextNum       = useRef(3)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -157,7 +160,6 @@ function DialingPage() {
   function logChange(diff: string, extras: Partial<LogExtras> = {}) {
     const id = `change_${nextNum.current++}`
     setChanges(prev => [{ id, when: new Date(), diff, author: 'You', isRollback: false, ...extras }, ...prev])
-    setHasInteracted(true)
   }
 
   /** The current values of just the levers named in `patch`. */
@@ -173,6 +175,14 @@ function DialingPage() {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
     setProjFlash(true)
     flashTimerRef.current = setTimeout(() => setProjFlash(false), 700)
+  }
+
+  // The dial speed is applied, and logged, when the drag or key press ends:
+  // on release of a mouse, finger or pen, on key up, or when focus leaves.
+  function commitDialSpeed() {
+    if (stopApplied) return
+    if (multDraft !== controls.multiplier)
+      applyPatch({ multiplier: multDraft }, `Dial speed: ${controls.multiplier.toFixed(1)} → ${multDraft.toFixed(1)}`)
   }
 
   function syncDrafts(state: ControlState) {
@@ -291,9 +301,17 @@ function DialingPage() {
   const segmentBaseFcr    = controls.priorityGroup === '' ? liveFcrReading : (SEGMENT_FCR[controls.priorityGroup] ?? liveFcrReading)
   const proj              = calcProjected({ ...controls, multiplier: multDraft, fcrWarnThreshold: liveFcrWarn, fcrPauseThreshold: liveFcrPause }, tolerance, segmentBaseFcr, liveDialsReading)
   const disabled          = stopApplied
-  const nextEvalFormatted = new Date(now + parseInt(evalWindow) * 60 * 60 * 1000)
+  // Windows repeat from when the first one opened, so the time shown holds
+  // still until that window closes and then moves on to the next. It is never in the past.
+  const evalWindowMs      = parseInt(evalWindow) * 60 * 60 * 1000
+  const windowsElapsed    = Math.max(1, Math.ceil((now - evalStartedAt) / evalWindowMs))
+  const nextEvalFormatted = new Date(evalStartedAt + windowsElapsed * evalWindowMs)
     .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
-  const fcrHealthy        = liveFcrReading < liveFcrPause
+  // Whether this session has changed a lever: a logged lever change of yours,
+  // or a dial speed being dragged right now. Stop and resume do not count.
+  const hasInteracted     = changes.some(c => c.author === 'You' && c.after)
+    || multDraft !== controls.multiplier
+    || liveFcrPause !== controls.fcrPauseThreshold   // a pause threshold being typed already drives the projection
   const stopReasonDisplay =
     stopReason === 'technical'  ? 'Technical issue' :
     stopReason === 'compliance' ? 'Compliance hold' :
@@ -414,15 +432,11 @@ function DialingPage() {
               <input
                 type="range" min={1.0} max={2.0} step={0.1}
                 value={multDraft} disabled={disabled} className="lever-slider"
-                onChange={e => { setMultDraft(parseFloat(e.target.value)); setHasInteracted(true) }}
-                onMouseUp={() => {
-                  if (multDraft !== controls.multiplier)
-                    applyPatch({ multiplier: multDraft }, `Dial speed: ${controls.multiplier.toFixed(1)} → ${multDraft.toFixed(1)}`)
-                }}
-                onKeyUp={() => {
-                  if (multDraft !== controls.multiplier)
-                    applyPatch({ multiplier: multDraft }, `Dial speed: ${controls.multiplier.toFixed(1)} → ${multDraft.toFixed(1)}`)
-                }}
+                onChange={e => setMultDraft(parseFloat(e.target.value))}
+                onPointerUp={commitDialSpeed}
+                onPointerCancel={commitDialSpeed}
+                onKeyUp={commitDialSpeed}
+                onBlur={commitDialSpeed}
               />
               <span className="slider-val">{multDraft.toFixed(1)}</span>
             </div>
@@ -535,7 +549,7 @@ function DialingPage() {
             <div className="fcr-current">
               <span className="helper">Current rate</span>
               <span className="fcr-rate">
-                <span className={`dot ${fcrHealthy ? 'dot-green' : 'dot-red'}`} />
+                <span className={`dot ${RATE_DOT[rateStatus(liveFcrReading, controls.fcrWarnThreshold, controls.fcrPauseThreshold)]}`} />
                 {liveFcrReading}%
               </span>
             </div>
@@ -544,7 +558,7 @@ function DialingPage() {
               <input
                 id="fcr-warn" type="number" min={0} max={100} step={0.5}
                 className="input input-sm" value={fcrWarnDraft} disabled={disabled} aria-invalid={isNaN(fcrWarnVal) || warnAbovePause}
-                onChange={e => { setFcrWarnDraft(e.target.value); setHasInteracted(true) }}
+                onChange={e => setFcrWarnDraft(e.target.value)}
                 onBlur={() => {
                   const val = fcrWarnVal
                   if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrWarnDraft, fcrWarnDraft, c => c.fcrWarnThreshold); return }
@@ -573,7 +587,7 @@ function DialingPage() {
               <input
                 id="fcr-pause" type="number" min={0} max={100} step={0.5}
                 className="input input-sm" value={fcrPauseDraft} disabled={disabled} aria-invalid={isNaN(fcrPauseVal) || warnAbovePause}
-                onChange={e => { setFcrPauseDraft(e.target.value); setHasInteracted(true) }}
+                onChange={e => setFcrPauseDraft(e.target.value)}
                 onBlur={() => {
                   const val = fcrPauseVal
                   if (isNaN(val) || warnAbovePause) { restoreDraft(setFcrPauseDraft, fcrPauseDraft, c => c.fcrPauseThreshold); return }
@@ -700,7 +714,7 @@ function DialingPage() {
               {!hasSimulatedEval && !disabled && (
                 <button
                   className="simulate-btn"
-                  onClick={() => { setHasSimulatedEval(true); setRealizedFloor(proj.dialsFloor) }}
+                  onClick={() => { setRealized({ floor: proj.dialsFloor, pauseLimit: controls.fcrPauseThreshold }); setEvalStartedAt(Date.now()) }}
                 >
                   Simulate eval close →
                 </button>
@@ -741,21 +755,21 @@ function DialingPage() {
                   Realized status
                   {hasSimulatedEval && <span className="status-box-qualifier">· last window</span>}
                 </div>
-                {hasSimulatedEval ? (
+                {realized ? (
                   <>
                     <StatusRow
                       label="Failed connection rate OK"
-                      value={REALIZED_FCR < liveFcrPause}
-                      detail={`${REALIZED_FCR}% vs ${liveFcrPause}% limit`}
+                      value={REALIZED_FCR < realized.pauseLimit}
+                      detail={`${REALIZED_FCR}% vs ${realized.pauseLimit}% limit`}
                     />
                     <StatusRow
                       label="Throughput OK"
-                      value={REALIZED_DIALS >= realizedFloor}
-                      detail={`${REALIZED_DIALS}/hr · floor was ${realizedFloor}`}
+                      value={REALIZED_DIALS >= realized.floor}
+                      detail={`${REALIZED_DIALS}/hr · floor was ${realized.floor}`}
                     />
                     <StatusRow
                       label="Overall"
-                      value={(REALIZED_FCR < liveFcrPause) && (REALIZED_DIALS >= realizedFloor)}
+                      value={(REALIZED_FCR < realized.pauseLimit) && (REALIZED_DIALS >= realized.floor)}
                       overall
                     />
                   </>
