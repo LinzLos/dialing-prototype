@@ -25,14 +25,6 @@ body {
 
 /* ─── Utility ─────────────────────────────────────────────────────────────── */
 
-.scroll-hidden {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.scroll-hidden::-webkit-scrollbar {
-  display: none;
-}
-
 /* ─── Keyframes ───────────────────────────────────────────────────────────── */
 
 @keyframes pageIn {
@@ -40,64 +32,9 @@ body {
   to   { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes filterIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes modalIn {
-  from { opacity: 0; transform: scale(0.96) translateY(10px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-@keyframes toastIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(16px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
-}
-
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-@keyframes drawPath {
-  from { stroke-dashoffset: 1000; }
-  to   { stroke-dashoffset: 0; }
-}
-
-@keyframes dotPop {
-  from { opacity: 0; transform: scale(0); }
-  to   { opacity: 1; transform: scale(1); }
-}
-
-@keyframes riseBar {
-  from { transform: scaleY(0); }
-  to   { transform: scaleY(1); }
-}
-
-@keyframes jumpShaking {
-  0%   { transform: translateX(0); }
-  25%  { transform: translateY(-9px); }
-  35%  { transform: translateY(-9px) rotate(17deg); }
-  55%  { transform: translateY(-9px) rotate(-17deg); }
-  65%  { transform: translateY(-9px) rotate(17deg); }
-  75%  { transform: translateY(-9px) rotate(-17deg); }
-  100% { transform: translateY(0) rotate(0); }
-}
-
 /* ─── Animation Utility Classes ──────────────────────────────────────────── */
 
 .page-enter   { animation: pageIn   var(--duration-slow)     var(--ease-spring) both; }
-.filter-enter { animation: filterIn var(--duration-base)     var(--ease-out)    both; }
-.modal-enter  { animation: modalIn  var(--duration-moderate) var(--ease-spring) both; }
-.toast-enter  { animation: toastIn  0.32s                    var(--ease-spring) both; }
-.fade-up      { animation: fadeUp   var(--duration-moderate) var(--ease-spring) both; }
-.star-jump-shake { animation: jumpShaking 0.6s ease both; }
 
 /* ─── Nav Tooltip Component ───────────────────────────────────────────────── */
 /* Pairs with .nav-item-wrap wrapping a <a> and a .nav-tooltip sibling.       */

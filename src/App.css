@@ -104,22 +104,6 @@
   display: none;
 }
 
-.stop-active-inline {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-.stop-active-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-6) var(--space-12);
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 18%, transparent);
-  border-radius: var(--radius-sm);
-}
-
 .reset-note {
   font-size: var(--text-md);
   color: var(--text-tertiary);
@@ -255,12 +239,6 @@
   background: color-mix(in srgb, var(--success) 10%, transparent);
   border-color: color-mix(in srgb, var(--success) 25%, transparent);
   color: var(--success);
-}
-
-.status-chip--warn {
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
-  border-color: color-mix(in srgb, var(--warning) 25%, transparent);
-  color: var(--warning);
 }
 
 .status-chip--critical {
@@ -405,27 +383,6 @@
 
 /* ─── Buttons ────────────────────────────────────────────────────────────── */
 
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  padding: 0 var(--space-16);
-  background: var(--text-primary);
-  color: var(--text-inverse);
-  border: none;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-body);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: opacity var(--duration-fast) var(--ease-standard);
-}
-
-.btn-primary:hover {
-  opacity: 0.82;
-}
-
 .btn-ghost {
   background: none;
   border: none;
@@ -519,13 +476,6 @@
 
 /* ─── Emergency zone separator ───────────────────────────────────────────── */
 
-.stop-zone-sep {
-  height: 1px;
-  background: var(--border);
-  margin: var(--space-4) 0;
-  flex-shrink: 0;
-}
-
 /* ─── Stop Dialing ───────────────────────────────────────────────────────── */
 
 .btn-stop {
@@ -579,19 +529,6 @@
 }
 
 .stop-intent-label {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--danger);
-}
-
-.stop-active-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-10);
-}
-
-.stop-active-label {
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
   color: var(--danger);
@@ -995,11 +932,6 @@
   line-height: var(--leading-compact);
 }
 
-.formula-link {
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-}
-
 .formula-floor-chip {
   display: inline-flex;
   align-items: center;
@@ -1105,13 +1037,6 @@
   color: var(--text-secondary);
   white-space: nowrap;
   font-size: var(--text-md);
-}
-
-.td-id {
-  color: var(--text-tertiary);
-  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
-  font-size: var(--text-sm);
-  white-space: nowrap;
 }
 
 .td-author {
@@ -1376,8 +1301,7 @@
   }
 
   /* ── Changes table — hide less critical columns on mobile ── */
-  .td-id,
-  .td-author {
+    .td-author {
     display: none;
   }
 
