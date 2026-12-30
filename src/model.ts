@@ -113,6 +113,16 @@ export function parseInRange(draft: string, min: number, max: number, whole = tr
   return val >= min && val <= max ? val : NaN
 }
 
+export type RateStatus = 'ok' | 'warn' | 'critical'
+
+/** Where a failed-connection rate stands against the warn and pause thresholds. Every dot and chip reads this. */
+export function rateStatus(rate: number, warn: number, pause: number): RateStatus {
+  return rate >= pause ? 'critical' : rate >= warn ? 'warn' : 'ok'
+}
+
+/** The dot colour class for a rate status. */
+export const RATE_DOT: Record<RateStatus, string> = { ok: 'dot-green', warn: 'dot-amber', critical: 'dot-red' }
+
 export function formatCountdown(s: number | null): string {
   if (s === null || s <= 0) return '0:00'
   const mins = Math.floor(s / 60)

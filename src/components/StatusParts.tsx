@@ -1,5 +1,5 @@
 // Small display parts of the dialing page: the status bar, status rows and the card wrapper that locks while stopped.
-import { LOCKED_NOTE, type ControlState } from '../model'
+import { LOCKED_NOTE, RATE_DOT, rateStatus, type ControlState } from '../model'
 
 
 export function LockableCard({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
@@ -13,9 +13,7 @@ export function LockableCard({ disabled, children }: { disabled: boolean; childr
 }
 
 export function StatusBar({ stopActive, controls, liveFcr }: { stopActive: boolean; controls: ControlState; liveFcr: number }) {
-  const fcrStatus: 'ok' | 'warn' | 'critical' =
-    liveFcr >= controls.fcrPauseThreshold ? 'critical' :
-    liveFcr >= controls.fcrWarnThreshold  ? 'warn'     : 'ok'
+  const fcrStatus = rateStatus(liveFcr, controls.fcrWarnThreshold, controls.fcrPauseThreshold)
 
   const systemStatus = stopActive ? 'stopped' : fcrStatus === 'critical' ? 'critical' : 'ok'
 
@@ -34,7 +32,7 @@ export function StatusBar({ stopActive, controls, liveFcr }: { stopActive: boole
       <div className="status-stat">
         <span className="status-stat-label">Failed connections</span>
         <span className="status-stat-value">
-          <span className={`dot dot-${fcrStatus === 'ok' ? 'green' : fcrStatus === 'warn' ? 'amber' : 'red'}`} />
+          <span className={`dot ${RATE_DOT[fcrStatus]}`} />
           {liveFcr}%
         </span>
         <span className="status-stat-context">of transfers · warn {controls.fcrWarnThreshold}% · pause {controls.fcrPauseThreshold}%</span>
