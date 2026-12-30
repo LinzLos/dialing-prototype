@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import {
   Broadcast,
@@ -9,7 +9,7 @@ import {
 } from '@phosphor-icons/react'
 import Shell from './components/Shell'
 import PreviewOnlyPage from './components/PreviewOnlyPage'
-import StopPopover from './components/StopPopover'
+import StopControl from './components/StopControl'
 import { LockableCard, StatusBar, StatusRow } from './components/StatusParts'
 import {
   BASELINE_DIALS, CURRENT_DIALS, CURRENT_FCR, REALIZED_DIALS, REALIZED_FCR, SEGMENT_FCR,
@@ -78,18 +78,13 @@ function DialingPage() {
   const [stop, setStop] = useState<{ reasonLabel: string; resumeAt: number } | null>(null)
   const stopApplied = stop !== null
   const [clock, setClock] = useState(() => Date.now())   // ticks once a second while stopped
+  const stoppedRef = useRef(false)                       // true from Apply until the first resume
+  const resumeNowRef = useRef<HTMLButtonElement>(null)
+  // When a stop is applied the Stop button goes away, so keyboard focus moves to "Resume now".
+  useEffect(() => { if (stop) resumeNowRef.current?.focus({ preventScroll: true }) }, [stop])
   const resumeSecondsLeft = stop ? Math.max(0, Math.ceil((stop.resumeAt - clock) / 1000)) : null
-  // The Stop form is open only on the visit it was opened in: going to another
-  // page closes it, and it stays closed when you come back.
+  // The Stop button and form get a new key on each navigation, which closes the form (see StopControl).
   const location = useLocation()
-  const [stopOpenedAt, setStopOpenedAt] = useState<string | null>(null)
-  const stopExpanded = stopOpenedAt === location.key && !stopApplied
-  const stopControlRef = useRef<HTMLDivElement>(null)
-  const stopTriggerRef = useRef<HTMLButtonElement>(null)
-  const closeStopForm = useCallback(() => {
-    setStopOpenedAt(null)
-    stopTriggerRef.current?.focus({ preventScroll: true })
-  }, [])
 
   // Outcome tracker config
   const [tolerance,         setTolerance]         = useState(10)
@@ -259,15 +254,17 @@ function DialingPage() {
     const startedAt = timeNow()
     setClock(startedAt)
     setStop({ reasonLabel, resumeAt: startedAt + resumeMinutes * 60 * 1000 })
-    setStopOpenedAt(null)
+    stoppedRef.current = true
     // Anything half-typed goes back to the applied value, so a locked field never shows a number that is not in force.
     syncDrafts(controls)
     logChange(`Dialing stopped — resume in ${resumeMinutes} min · ${reasonLabel}`)
   }
 
   function handleResume(note = 'Dialing resumed') {
+    // The timer and a click on "Resume now" can land in the same instant; only the first one counts.
+    if (!stoppedRef.current) return
+    stoppedRef.current = false
     setStop(null)
-    setStopOpenedAt(null)
     logChange(note)
   }
 
@@ -344,10 +341,12 @@ function DialingPage() {
   const claimedLevers = new Set<string>()
   for (const c of changes) {
     if (c.isRollback || c.reapplyOf || !c.before || !c.after || rolledBackIds.has(c.id) || !leversAre(c.after)) continue
+    // Every lever this entry touched is claimed, even when one was already
+    // taken, so an older entry can never be rolled back past this one.
     const levers = Object.keys(c.after)
-    if (levers.some(k => claimedLevers.has(k))) continue
+    const free = !levers.some(k => claimedLevers.has(k))
     levers.forEach(k => claimedLevers.add(k))
-    rollbackableIds.add(c.id)
+    if (free) rollbackableIds.add(c.id)
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -366,29 +365,8 @@ function DialingPage() {
           <span className="reset-note">Levers reset at 6:00 AM ET next day</span>
 
           {/* Stop all dialing — trigger always visible, form floats as popover */}
-          <div className="stop-header-control" ref={stopControlRef}>
-
-            {/* Trigger — always shown unless dialing is stopped */}
-            {!stopApplied && (
-              <button
-                ref={stopTriggerRef}
-                className={`btn-stop${stopExpanded ? ' btn-stop--open' : ''}`}
-                aria-expanded={stopExpanded}
-                aria-haspopup="dialog"
-                onClick={() => setStopOpenedAt(stopExpanded ? null : location.key)}
-              >
-                Stop all dialing
-                <span className="tag tag-danger">Hard stop</span>
-              </button>
-            )}
-
-            {/* Scrim — mobile only, closes the form on tap */}
-            {stopExpanded && <div className="stop-scrim" onClick={closeStopForm} />}
-
-            {/* The form floats below the trigger, with no layout shift */}
-            {stopExpanded && <StopPopover onApply={handleStopApply} onClose={closeStopForm} boundary={stopControlRef} />}
-
-          </div>
+          {/* Stop all dialing: shown unless dialing is already stopped */}
+          {!stopApplied && <StopControl key={location.key} onApply={handleStopApply} />}
         </div>
       </header>
 
@@ -406,7 +384,7 @@ function DialingPage() {
           <span className="tag tag-danger">Hard stop</span>
           <span className="stop-banner-sep">·</span>
           <span className="stop-banner-meta">{stop.reasonLabel} · resumes in {formatCountdown(resumeSecondsLeft)}</span>
-          <button className="btn-ghost stop-banner-resume" onClick={() => handleResume()}>Resume now</button>
+          <button ref={resumeNowRef} className="btn-ghost stop-banner-resume" onClick={() => handleResume()}>Resume now</button>
         </div>
       )}
 
@@ -571,7 +549,7 @@ function DialingPage() {
                   Warn threshold must be below the pause threshold.
                 </p>
               )}
-              {!warnAbovePause && warnBelowCurrent && (
+              {!disabled && !warnAbovePause && warnBelowCurrent && (
                 <p className="fcr-validation fcr-validation--warn">
                   Current rate ({liveFcrReading}%) already meets this threshold — system is now in warn.
                 </p>
@@ -595,7 +573,7 @@ function DialingPage() {
                   Enter a number from 0 to 100.
                 </p>
               )}
-              {!warnAbovePause && pauseBelowCurrent && (
+              {!disabled && !warnAbovePause && pauseBelowCurrent && (
                 <p className="fcr-validation fcr-validation--danger">
                   Current rate ({liveFcrReading}%) already meets this threshold — dialing will pause immediately.
                 </p>

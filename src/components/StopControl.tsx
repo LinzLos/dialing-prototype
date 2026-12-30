@@ -1,6 +1,10 @@
-// The "Stop all dialing" form. It exists only while it is open, so its two
-// choices start from the defaults every time and a cancelled choice is forgotten.
-import { useEffect, useRef, useState } from 'react'
+// The "Stop all dialing" button and its form.
+// StopControl owns whether the form is open. The page gives it a new key on
+// every navigation, which rebuilds it closed, so the form can never be found
+// open on return, including after the browser's Back button.
+// StopPopover exists only while open, so its two choices start from the
+// defaults every time and a cancelled choice is forgotten.
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const STOP_REASONS: Record<string, string> = {
   technical:  'Technical issue',
@@ -18,7 +22,7 @@ type Props = {
   boundary: React.RefObject<HTMLElement | null>
 }
 
-export default function StopPopover({ onApply, onClose, boundary }: Props) {
+function StopPopover({ onApply, onClose, boundary }: Props) {
   const [resume, setResume] = useState('30')
   const [reason, setReason] = useState('technical')
   const firstField = useRef<HTMLSelectElement>(null)
@@ -68,6 +72,39 @@ export default function StopPopover({ onApply, onClose, boundary }: Props) {
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
         </div>
       </div>
+    </div>
+  )
+}
+
+export default function StopControl({ onApply }: { onApply: (resumeMinutes: number, reasonLabel: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+
+  // Closing hands focus back to the button that opened the form.
+  const close = useCallback(() => {
+    setOpen(false)
+    triggerRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  return (
+    <div className="stop-header-control" ref={boxRef}>
+      <button
+        ref={triggerRef}
+        className={`btn-stop${open ? ' btn-stop--open' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(v => !v)}
+      >
+        Stop all dialing
+        <span className="tag tag-danger">Hard stop</span>
+      </button>
+
+      {/* Scrim — mobile only, closes the form on tap */}
+      {open && <div className="stop-scrim" onClick={close} />}
+
+      {/* The form floats below the trigger, with no layout shift */}
+      {open && <StopPopover onApply={onApply} onClose={close} boundary={boxRef} />}
     </div>
   )
 }
