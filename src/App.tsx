@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useReducer } from 'react'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import {
   Broadcast,
@@ -13,10 +13,11 @@ import StopControl from './components/StopControl'
 import { LockableCard, StatusBar, StatusRow } from './components/StatusParts'
 import {
   BASELINE_DIALS, CURRENT_DIALS, CURRENT_FCR, REALIZED_DIALS, REALIZED_FCR, SEGMENT_FCR,
-  INITIAL, SEED_CHANGES, LOCKED_NOTE, THRESHOLD_ORDER_NOTE,
+  INITIAL, LOCKED_NOTE, THRESHOLD_ORDER_NOTE,
   calcProjected, fmtDate, formatCountdown, parseInRange, rateStatus, RATE_DOT, timeNow,
   type ChangeEntry, type ControlState,
 } from './model'
+import { dialingReducer, initialDialing, logStatus, wouldBreakThresholds } from './dialingState'
 import './App.css'
 
 // ─── Nav ──────────────────────────────────────────────────────────────────────
@@ -61,8 +62,10 @@ export default function App() {
 
 function DialingPage() {
 
-  // Applied control state
-  const [controls,      setControls]      = useState<ControlState>(INITIAL)
+  // The session's facts (applied levers, change log, stop, evaluation result)
+  // live in one state model and change only through its actions. See dialingState.ts.
+  const [doc, dispatch] = useReducer(dialingReducer, null, () => initialDialing(Date.now()))
+  const { controls, changes, stop, realized, evalStartedAt } = doc
 
   // Draft state — real-time display before commit
   const [multDraft,     setMultDraft]     = useState(INITIAL.multiplier)
@@ -75,10 +78,8 @@ function DialingPage() {
   // Stop dialing
   // One record says dialing is stopped, why, and when it resumes. Everything
   // else about the stop (locked levers, the banner, the countdown) is read from it.
-  const [stop, setStop] = useState<{ reasonLabel: string; resumeAt: number } | null>(null)
   const stopApplied = stop !== null
   const [clock, setClock] = useState(() => Date.now())   // ticks once a second while stopped
-  const stoppedRef = useRef(false)                       // true from Apply until the first resume
   const resumeNowRef = useRef<HTMLButtonElement>(null)
   // When a stop is applied the Stop button goes away, so keyboard focus moves to "Resume now".
   useEffect(() => { if (stop) resumeNowRef.current?.focus({ preventScroll: true }) }, [stop])
@@ -92,10 +93,7 @@ function DialingPage() {
   const [evalWindow,        setEvalWindow]         = useState('2')
   // The last evaluation window's result, frozen with the limits it was judged
   // against. Null until an evaluation has closed.
-  const [realized, setRealized] = useState<{ floor: number; pauseLimit: number } | null>(null)
   const hasSimulatedEval = realized !== null
-  // When the current evaluation window opened. The "next evaluation" time counts from here.
-  const [evalStartedAt, setEvalStartedAt] = useState(() => Date.now())
 
   // Live readings — drift slightly over time to simulate a running system
   const [liveOffset, setLiveOffset] = useState({ fcr: 0, dials: 0 })
@@ -118,9 +116,7 @@ function DialingPage() {
   const liveDialsReading = Math.max(120, CURRENT_DIALS + liveOffset.dials)
 
   // Change log
-  const [changes,       setChanges]       = useState<ChangeEntry[]>(SEED_CHANGES)
   const [projFlash,     setProjFlash]     = useState(false)
-  const nextNum       = useRef(3)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // A blur caused by a click runs before the click lands. Removing an error at
@@ -163,23 +159,8 @@ function DialingPage() {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  type LogExtras = Pick<ChangeEntry, 'before' | 'after' | 'isRollback' | 'rollbackOf' | 'reapplyOf'>
-
-  function logChange(diff: string, extras: Partial<LogExtras> = {}) {
-    const id = `change_${nextNum.current++}`
-    setChanges(prev => [{ id, when: new Date(), diff, author: 'You', isRollback: false, ...extras }, ...prev])
-  }
-
-  /** The current values of just the levers named in `patch`. */
-  function currentValuesOf(patch: Partial<ControlState>): Partial<ControlState> {
-    const keys = Object.keys(patch) as (keyof ControlState)[]
-    return Object.fromEntries(keys.map(k => [k, controls[k]]))
-  }
-
   function applyPatch(patch: Partial<ControlState>, diff: string) {
-    const before = currentValuesOf(patch)
-    setControls(c => ({ ...c, ...patch }))
-    logChange(diff, { before, after: patch })
+    dispatch({ type: 'leversChanged', patch, diff, at: timeNow() })
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
     setProjFlash(true)
     flashTimerRef.current = setTimeout(() => setProjFlash(false), 700)
@@ -207,78 +188,40 @@ function DialingPage() {
     setFcrPauseDraft(String(state.fcrPauseThreshold))
   }
 
-  /** Set some levers to given values, and keep the fields showing them in step. */
-  function restoreLevers(values: Partial<ControlState>) {
-    const next = { ...controls, ...values }
-    setControls(next)
-    syncDrafts(next)
-  }
-
-  /** True when every lever named in `values` is at that value right now. */
-  function leversAre(values: Partial<ControlState>): boolean {
-    return (Object.keys(values) as (keyof ControlState)[]).every(k => controls[k] === values[k])
-  }
-
-  /** True when setting these levers would put the warn threshold at or above the pause threshold. */
-  function wouldBreakThresholds(values: Partial<ControlState>): boolean {
-    const next = { ...controls, ...values }
-    return next.fcrWarnThreshold >= next.fcrPauseThreshold
-  }
-
-  // Rollback puts back only the levers that entry changed. It is offered only
-  // while those levers still hold the entry's values, so the newest change to a
-  // lever is always the one you take back first.
-  function canRollback(entry: ChangeEntry): boolean {
-    return rollbackableIds.has(entry.id)
-  }
+  // Rollback and re-apply: the model decides whether each is allowed and what
+  // it does (see dialingState.ts). The page only keeps the fields in step.
   function handleRollback(entry: ChangeEntry) {
-    if (!entry.before || !canRollback(entry) || wouldBreakThresholds(entry.before)) return
-    restoreLevers(entry.before)
-    logChange(`Rolled back: "${entry.diff}"`, { before: entry.after, after: entry.before, isRollback: true, rollbackOf: entry.id })
+    if (!entry.before || !log.canRollback.has(entry.id) || wouldBreakThresholds(controls, entry.before)) return
+    dispatch({ type: 'rolledBack', id: entry.id, at: timeNow() })
+    syncDrafts({ ...controls, ...entry.before })
   }
 
-  // Re-apply reverses a rollback: the same levers go back to what they were just
-  // before it. It is offered once, and only while the levers are still rolled back.
-  function canReapply(entry: ChangeEntry): boolean {
-    return entry.isRollback && !!entry.before && !!entry.after
-      && !reappliedIds.has(entry.id) && leversAre(entry.after)
-  }
   function handleReapply(rollbackEntry: ChangeEntry) {
-    if (!rollbackEntry.before || !canReapply(rollbackEntry) || wouldBreakThresholds(rollbackEntry.before)) return
-    const original = changes.find(c => c.id === rollbackEntry.rollbackOf)
-    restoreLevers(rollbackEntry.before)
-    logChange(`Re-applied: "${original?.diff ?? rollbackEntry.diff}"`, { before: rollbackEntry.after, after: rollbackEntry.before, reapplyOf: rollbackEntry.id })
+    if (!rollbackEntry.before || !log.canReapply.has(rollbackEntry.id) || wouldBreakThresholds(controls, rollbackEntry.before)) return
+    dispatch({ type: 'reapplied', id: rollbackEntry.id, at: timeNow() })
+    syncDrafts({ ...controls, ...rollbackEntry.before })
   }
 
   function handleStopApply(resumeMinutes: number, reasonLabel: string) {
-    const startedAt = timeNow()
-    setClock(startedAt)
-    setStop({ reasonLabel, resumeAt: startedAt + resumeMinutes * 60 * 1000 })
-    stoppedRef.current = true
+    const at = timeNow()
+    setClock(at)
+    dispatch({ type: 'stopped', resumeMinutes, reasonLabel, at })
     // Anything half-typed goes back to the applied value, so a locked field never shows a number that is not in force.
     syncDrafts(controls)
-    logChange(`Dialing stopped — resume in ${resumeMinutes} min · ${reasonLabel}`)
   }
 
-  function handleResume(note = 'Dialing resumed') {
-    // The timer and a click on "Resume now" can land in the same instant; only the first one counts.
-    if (!stoppedRef.current) return
-    stoppedRef.current = false
-    setStop(null)
-    logChange(note)
+  function handleResume() {
+    dispatch({ type: 'resumed', note: 'Dialing resumed', at: timeNow() })
   }
 
   // Countdown. The time left is always worked out from the resume time, so a
-  // tab left in the background catches up when you return. The tick calls the
-  // latest handleResume through a ref, so the timer is not rebuilt on every render.
-  const resumeRef = useRef<(note?: string) => void>(() => {})
-  useEffect(() => { resumeRef.current = handleResume })
+  // tab left in the background catches up when you return.
   useEffect(() => {
     if (!stop) return
     const t = setInterval(() => {
       const t0 = Date.now()
       // When the timer runs out, dialing resumes by itself and the levers unlock.
-      if (t0 >= stop.resumeAt) resumeRef.current('Dialing resumed when the timer ended')
+      if (t0 >= stop.resumeAt) dispatch({ type: 'resumed', note: 'Dialing resumed when the timer ended', at: t0 })
       else setClock(t0)
     }, 1000)
     return () => clearInterval(t)
@@ -328,26 +271,8 @@ function DialingPage() {
     || multDraft !== controls.multiplier
     || liveFcrPause !== controls.fcrPauseThreshold   // a pause threshold being typed already drives the projection
 
-  // Rollbacks that were later re-applied, and changes whose rollback still stands.
-  const reappliedIds = new Set(changes.filter(c => c.reapplyOf).map(c => c.reapplyOf!))
-  const rolledBackIds = new Set(
-    changes.filter(c => c.isRollback && c.rollbackOf && !reappliedIds.has(c.id)).map(c => c.rollbackOf!)
-  )
-  // Which entries can be rolled back: a change whose levers still hold its
-  // values, and only the newest such change for each lever. (The log is newest
-  // first, so the first match claims the lever.) Two entries can end on the
-  // same value; without this, the older one could be rolled back past the newer.
-  const rollbackableIds = new Set<string>()
-  const claimedLevers = new Set<string>()
-  for (const c of changes) {
-    if (c.isRollback || c.reapplyOf || !c.before || !c.after || rolledBackIds.has(c.id) || !leversAre(c.after)) continue
-    // Every lever this entry touched is claimed, even when one was already
-    // taken, so an older entry can never be rolled back past this one.
-    const levers = Object.keys(c.after)
-    const free = !levers.some(k => claimedLevers.has(k))
-    levers.forEach(k => claimedLevers.add(k))
-    if (free) rollbackableIds.add(c.id)
-  }
+  // What the log's badges and buttons show: worked out by the model from the log and the levers.
+  const log = logStatus(changes, controls)
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -687,7 +612,7 @@ function DialingPage() {
               {!hasSimulatedEval && !disabled && (
                 <button
                   className="simulate-btn"
-                  onClick={() => { setRealized({ floor: proj.dialsFloor, pauseLimit: controls.fcrPauseThreshold }); setEvalStartedAt(Date.now()) }}
+                  onClick={() => dispatch({ type: 'evalClosed', floor: proj.dialsFloor, at: Date.now() })}
                 >
                   Simulate eval close →
                 </button>
@@ -788,16 +713,16 @@ function DialingPage() {
                     <td className={`td-author${entry.author === 'You' ? ' td-author-you' : ''}`}>{entry.author}</td>
                     <td className={entry.isRollback ? 'td-diff-rollback' : 'td-diff'}>
                       {entry.diff}
-                      {rolledBackIds.has(entry.id) && (
+                      {log.rolledBack.has(entry.id) && (
                         <span className="badge-rolled-back">rolled back</span>
                       )}
                     </td>
                     <td className="td-action">
-                      {canRollback(entry) && (
-                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
+                      {log.canRollback.has(entry.id) && (
+                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(controls, entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(controls, entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleRollback(entry)}>Rollback</button>
                       )}
-                      {canReapply(entry) && (
-                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
+                      {log.canReapply.has(entry.id) && (
+                        <button className="btn-rollback" disabled={disabled || wouldBreakThresholds(controls, entry.before!)} title={disabled ? LOCKED_NOTE : wouldBreakThresholds(controls, entry.before!) ? THRESHOLD_ORDER_NOTE : undefined} onClick={() => handleReapply(entry)}>Re-apply</button>
                       )}
                     </td>
                   </tr>

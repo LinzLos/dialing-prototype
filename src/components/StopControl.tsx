@@ -5,6 +5,7 @@
 // StopPopover exists only while open, so its two choices start from the
 // defaults every time and a cancelled choice is forgotten.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDismiss } from './useDismiss'
 
 const STOP_REASONS: Record<string, string> = {
   technical:  'Technical issue',
@@ -27,20 +28,10 @@ function StopPopover({ onApply, onClose, boundary }: Props) {
   const [reason, setReason] = useState('technical')
   const firstField = useRef<HTMLSelectElement>(null)
 
-  // Focus lands in the form when it opens. Escape, or a press outside, closes it.
-  useEffect(() => {
-    firstField.current?.focus({ preventScroll: true })
-    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose() }
-    function onPointer(e: PointerEvent) {
-      if (!boundary.current?.contains(e.target as Node)) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('pointerdown', onPointer)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('pointerdown', onPointer)
-    }
-  }, [onClose, boundary])
+  // Focus lands in the form when it opens.
+  useEffect(() => { firstField.current?.focus({ preventScroll: true }) }, [])
+  // Escape, or a press outside the button and form, closes it (the shared rule, see useDismiss).
+  useDismiss(boundary, onClose)
 
   return (
     <div className="stop-popover" role="dialog" aria-label="Stop all dialing">
