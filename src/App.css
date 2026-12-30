@@ -1209,10 +1209,11 @@
     flex-direction: column;
     align-items: center;
     gap: 3px;
-    padding: 8px 12px;
+    padding: var(--space-8) var(--space-4);
     text-decoration: none;
     border-radius: var(--radius-md);
     flex: 1;
+    min-width: 0;
   }
 
   .mobile-nav-label {
@@ -1220,6 +1221,11 @@
     font-size: 10px;
     color: var(--text-tertiary);
     letter-spacing: 0.01em;
+    /* One line, always: a long label is cut short, never wrapped out of the bar. */
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .mobile-nav-item--active .mobile-nav-label {

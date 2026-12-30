@@ -18,6 +18,8 @@ import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 export type NavItem = {
   path: string
   label: string
+  /** One word for the phone bottom bar, where the full label does not fit. */
+  shortLabel?: string
   Icon: PhosphorIcon
   /** false = routes to a "Preview only" stub page. Defaults to true. */
   preview?: boolean
