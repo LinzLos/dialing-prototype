@@ -39,18 +39,19 @@ export default function Shell({ navItems, logo, children }: Props) {
 
       {/* Bottom nav — mobile only */}
       <nav className="mobile-bottom-nav">
-        {navItems.map(({ path, label, Icon }) => {
+        {navItems.map(({ path, label, shortLabel, Icon }) => {
           const isActive = pathname === path
           return (
             <Link
               key={path}
               to={path}
+              aria-label={label}
               aria-current={isActive ? 'page' : undefined}
               className={`mobile-nav-item${isActive ? ' mobile-nav-item--active' : ''}`}
               style={{ color: isActive ? 'var(--brand)' : 'var(--text-tertiary)' }}
             >
               <Icon size={22} weight="regular" />
-              <span className="mobile-nav-label">{label}</span>
+              <span className="mobile-nav-label">{shortLabel ?? label}</span>
             </Link>
           )
         })}

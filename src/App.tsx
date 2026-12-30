@@ -13,11 +13,11 @@ import './App.css'
 // ─── Nav ──────────────────────────────────────────────────────────────────────
 
 const navItems = [
-  { path: '/',                    label: 'Predictive dialing',                  Icon: Broadcast },
-  { path: '/lead-routing',        label: 'Lead routing',                        Icon: ArrowsSplit,           preview: false },
-  { path: '/channel-assignment',  label: 'Channel assignment & de-duplication', Icon: Intersect,             preview: false },
-  { path: '/team-assignment',     label: 'Team member assignment',              Icon: UserPlus,              preview: false },
-  { path: '/change-history',      label: 'Global change history',               Icon: ClockCounterClockwise, preview: false },
+  { path: '/',                    label: 'Predictive dialing',                  shortLabel: 'Dialing',  Icon: Broadcast },
+  { path: '/lead-routing',        label: 'Lead routing',                        shortLabel: 'Routing',  Icon: ArrowsSplit,           preview: false },
+  { path: '/channel-assignment',  label: 'Channel assignment & de-duplication', shortLabel: 'Channels', Icon: Intersect,             preview: false },
+  { path: '/team-assignment',     label: 'Team member assignment',              shortLabel: 'Team',     Icon: UserPlus,              preview: false },
+  { path: '/change-history',      label: 'Global change history',               shortLabel: 'History',  Icon: ClockCounterClockwise, preview: false },
 ]
 
 const PREVIEW_LABELS: Record<string, string> = {
